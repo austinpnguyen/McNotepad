@@ -195,8 +195,9 @@ enum MacWysiwygCodec {
             {
                 let inner = String(text[text.index(after: idx)..<close])
                 var attrs = baseAttrs
-                attrs[.font] = font(base: baseFont, scale: 0.94, monospace: true)
-                attrs[.backgroundColor] = NSColor.quaternaryLabelColor.withAlphaComponent(0.28)
+                attrs[.font] = font(base: baseFont, scale: 0.93, monospace: true)
+                attrs[.foregroundColor] = NSColor.controlAccentColor
+                attrs[.backgroundColor] = NSColor.controlAccentColor.withAlphaComponent(0.09)
                 attrs[inlineCodeKey] = true
                 out.append(NSAttributedString(string: inner, attributes: attrs))
                 idx = text.index(after: close)

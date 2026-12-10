@@ -166,8 +166,9 @@ enum iOSWysiwygCodec {
             {
                 let inner = String(text[text.index(after: idx)..<close])
                 var attrs = baseAttrs
-                attrs[.font] = font(base: baseFont, scale: 0.94, monospace: true)
-                attrs[.backgroundColor] = UIColor.tertiarySystemFill
+                attrs[.font] = font(base: baseFont, scale: 0.93, monospace: true)
+                attrs[.foregroundColor] = UIColor.tintColor
+                attrs[.backgroundColor] = UIColor.tintColor.withAlphaComponent(0.10)
                 attrs[inlineCodeKey] = true
                 out.append(NSAttributedString(string: inner, attributes: attrs))
                 idx = text.index(after: close)

@@ -206,11 +206,70 @@ struct MacTextView: NSViewRepresentable {
     }
 }
 
-/// Live WYSIWYG `NSTextView` with clickable checkboxes (`☐` / `☑`), active-line highlight,
-/// live Markdown shortcuts (`# `, `## `, `- `, `[] `), and rich formatting commands.
+/// Live WYSIWYG `NSTextView` with clickable checkboxes (`☐` / `☑`), pointing-hand hover cursor,
+/// subtle active-line highlight, live Markdown shortcuts (`# `, `## `, `- `, `[] `), and rich formatting.
 final class ProNotepadNSTextView: NSTextView {
     var baseFont: NSFont = NSFont.systemFont(ofSize: 15)
     var onDidMutateRichText: ((ProNotepadNSTextView) -> Void)?
+    private var hoverTrackingArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = hoverTrackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseMoved, .cursorUpdate, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    private func checkboxLineRange(at point: NSPoint) -> NSRange? {
+        guard let lm = layoutManager, let tc = textContainer else { return nil }
+        let containerPoint = NSPoint(
+            x: point.x - textContainerOrigin.x,
+            y: point.y - textContainerOrigin.y
+        )
+        var fraction: CGFloat = 0
+        let glyphIdx = lm.glyphIndex(for: containerPoint, in: tc, fractionOfDistanceThroughGlyph: &fraction)
+        let charIdx = lm.characterIndexForGlyph(at: glyphIdx)
+        let ns = string as NSString
+        guard charIdx < ns.length else { return nil }
+
+        let lineRange = ns.lineRange(for: NSRange(location: charIdx, length: 0))
+        let lineStr = ns.substring(with: lineRange)
+        guard lineStr.hasPrefix("☐  ") || lineStr.hasPrefix("☑  ") else { return nil }
+
+        let checkboxGlyphRange = lm.glyphRange(
+            forCharacterRange: NSRange(location: lineRange.location, length: 2),
+            actualCharacterRange: nil
+        )
+        let boxRect = lm.boundingRect(forGlyphRange: checkboxGlyphRange, in: tc)
+            .insetBy(dx: -4, dy: -2)
+        return boxRect.contains(containerPoint) ? lineRange : nil
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        if checkboxLineRange(at: point) != nil {
+            NSCursor.pointingHand.set()
+            return
+        }
+        super.mouseMoved(with: event)
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        if checkboxLineRange(at: point) != nil {
+            NSCursor.pointingHand.set()
+            return
+        }
+        super.cursorUpdate(with: event)
+    }
 
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
@@ -233,23 +292,16 @@ final class ProNotepadNSTextView: NSTextView {
             width: bounds.width,
             height: lineRect.height
         )
-        NSColor.controlAccentColor.withAlphaComponent(0.05).setFill()
+        NSColor.controlAccentColor.withAlphaComponent(0.035).setFill()
         highlightRect.fill()
     }
 
     /// Click directly on `☐` or `☑` anywhere in the editor to toggle checked/unchecked live!
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        let charIdx = characterIndexForInsertion(at: point)
-        let ns = string as NSString
-        if charIdx < ns.length {
-            let lineRange = ns.lineRange(for: NSRange(location: charIdx, length: 0))
-            let offsetInLine = charIdx - lineRange.location
-            let lineStr = ns.substring(with: lineRange)
-            if offsetInLine <= 2 && (lineStr.hasPrefix("☐  ") || lineStr.hasPrefix("☑  ")) {
-                toggleCheckboxAtLine(lineRange: lineRange)
-                return
-            }
+        if let lineRange = checkboxLineRange(at: point) {
+            toggleCheckboxAtLine(lineRange: lineRange)
+            return
         }
         super.mouseDown(with: event)
     }
@@ -443,11 +495,13 @@ final class ProNotepadNSTextView: NSTextView {
             let isCode = (attrs[MacWysiwygCodec.inlineCodeKey] as? Bool) == true
             if isCode {
                 attrs[.font] = baseFont
+                attrs[.foregroundColor] = NSColor.labelColor
                 attrs.removeValue(forKey: .backgroundColor)
                 attrs.removeValue(forKey: MacWysiwygCodec.inlineCodeKey)
             } else {
-                attrs[.font] = MacWysiwygCodec.font(base: baseFont, scale: 0.94, monospace: true)
-                attrs[.backgroundColor] = NSColor.quaternaryLabelColor.withAlphaComponent(0.28)
+                attrs[.font] = MacWysiwygCodec.font(base: baseFont, scale: 0.93, monospace: true)
+                attrs[.foregroundColor] = NSColor.controlAccentColor
+                attrs[.backgroundColor] = NSColor.controlAccentColor.withAlphaComponent(0.09)
                 attrs[MacWysiwygCodec.inlineCodeKey] = true
             }
             typingAttributes = attrs
@@ -458,12 +512,14 @@ final class ProNotepadNSTextView: NSTextView {
         storage.beginEditing()
         if isCode {
             storage.addAttribute(.font, value: baseFont, range: sel)
+            storage.addAttribute(.foregroundColor, value: NSColor.labelColor, range: sel)
             storage.removeAttribute(.backgroundColor, range: sel)
             storage.removeAttribute(MacWysiwygCodec.inlineCodeKey, range: sel)
         } else {
             storage.addAttributes([
-                .font: MacWysiwygCodec.font(base: baseFont, scale: 0.94, monospace: true),
-                .backgroundColor: NSColor.quaternaryLabelColor.withAlphaComponent(0.28),
+                .font: MacWysiwygCodec.font(base: baseFont, scale: 0.93, monospace: true),
+                .foregroundColor: NSColor.controlAccentColor,
+                .backgroundColor: NSColor.controlAccentColor.withAlphaComponent(0.09),
                 MacWysiwygCodec.inlineCodeKey: true,
             ], range: sel)
         }
