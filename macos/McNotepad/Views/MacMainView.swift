@@ -7,59 +7,42 @@ struct MacMainView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // 1. Sleek Apple-Native Frosted Tab Strip (Windows 11 Notepad multi-tab comfort!)
+            // Clean native macOS-style slim tab strip (shown when tabs are open)
             tabBar
 
-            // 2. Clean, Self-Explanatory Formatting & Preview Bar (toggleable via View menu)
-            if store.settings.showFormattingBar || store.isPreviewingMarkdown {
-                formattingToolbar
-            }
-
-            // 3. Main Content: Native CoreText NSTextView OR Interactive Markdown Preview + Floating Find Pill
+            // ONE Single Live WYSIWYG Editor + Floating Frosted-Glass Find Pill
             ZStack(alignment: .topTrailing) {
                 if let tab = store.activeTab {
-                    let binding = Binding<String>(
-                        get: { store.activeTab?.content ?? "" },
-                        set: { store.updateActiveContent($0) }
+                    MacTextView(
+                        tabID: tab.id,
+                        markdownText: tab.content,
+                        externalRevision: store.externalRevision,
+                        font: store.settings.font.nsFont(size: store.settings.effectiveFontSize),
+                        wordWrap: store.settings.wordWrap,
+                        showLineNumbers: store.settings.showLineNumbers,
+                        autoIndent: store.settings.autoIndent,
+                        spellCheck: store.settings.spellCheck,
+                        findMatches: store.findMatches,
+                        activeMatchIndex: store.activeMatchIndex,
+                        onTextViewReady: { tv in
+                            store.textView = tv
+                        },
+                        onMarkdownChanged: { updatedMD in
+                            store.updateActiveContent(updatedMD)
+                        },
+                        onSelectionChange: { range in
+                            store.selectedRange = range
+                        }
                     )
-
-                    if store.isPreviewingMarkdown {
-                        MacMarkdownPreviewView(
-                            content: tab.content,
-                            baseFontSize: store.settings.effectiveFontSize,
-                            onToggleCheckboxLine: { lineIdx in
-                                store.toggleCheckboxInPreview(lineIndex: lineIdx)
-                            }
-                        )
-                    } else {
-                        MacTextView(
-                            tabID: tab.id,
-                            text: binding,
-                            font: store.settings.font.nsFont(size: store.settings.effectiveFontSize),
-                            wordWrap: store.settings.wordWrap,
-                            showLineNumbers: store.settings.showLineNumbers,
-                            autoIndent: store.settings.autoIndent,
-                            spellCheck: store.settings.spellCheck,
-                            findMatches: store.findMatches,
-                            activeMatchIndex: store.activeMatchIndex,
-                            onTextViewReady: { tv in
-                                store.textView = tv
-                            },
-                            onSelectionChange: { range in
-                                store.selectedRange = range
-                            }
-                        )
-                    }
                 }
 
-                if store.showFindBar && !store.isPreviewingMarkdown {
+                if store.showFindBar {
                     MacFindBar(store: store)
                         .padding(.top, 12)
                         .padding(.trailing, 16)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
-                // Subtle transient toast pill at bottom center
                 if let msg = store.toastMessage {
                     VStack {
                         Spacer()
@@ -82,9 +65,107 @@ struct MacMainView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            // 4. Clean Native Frosted Windows 11 Status Bar
+            // Windows 11-style Status Bar (Ln/Col, chars/words, Zoom, EOL, Encoding + 1-click hide button)
             if store.settings.showStatusBar, let tab = store.activeTab {
                 statusBar(tab)
+            }
+        }
+        // 100% NATIVE APPLE macOS UNIFIED WINDOW TOOLBAR (Liquid Glass / macOS native NSToolbar!)
+        .toolbar {
+            ToolbarItemGroup(placement: .navigation) {
+                Button {
+                    withAnimation(.snappy(duration: 0.16)) { store.newTab() }
+                } label: {
+                    Label("New Tab", systemImage: "plus")
+                }
+                .help("New Tab (⌘T)")
+            }
+
+            ToolbarItemGroup(placement: .principal) {
+                Menu {
+                    Button("Title (H1)") { store.setHeading(level: 1) }
+                    Button("Heading (H2)") { store.setHeading(level: 2) }
+                    Button("Subheading (H3)") { store.setHeading(level: 3) }
+                    Divider()
+                    Button("Body Text") { store.setHeading(level: 0) }
+                } label: {
+                    Label("Style", systemImage: "textformat.size")
+                }
+                .help("Text Style (Heading / Body)")
+
+                Button { store.toggleBold() } label: {
+                    Label("Bold", systemImage: "bold")
+                }
+                .help("Bold (⌘B)")
+
+                Button { store.toggleItalic() } label: {
+                    Label("Italic", systemImage: "italic")
+                }
+                .help("Italic (⌘I)")
+
+                Button { store.toggleUnderline() } label: {
+                    Label("Underline", systemImage: "underline")
+                }
+                .help("Underline (⌘U)")
+
+                Button { store.toggleChecklist() } label: {
+                    Label("Checklist", systemImage: "checklist")
+                }
+                .help("Insert Checklist (click box to check off)")
+
+                Menu {
+                    Button("Bulleted List", systemImage: "list.bullet") { store.toggleBulletList() }
+                    Button("Blockquote", systemImage: "text.quote") { store.toggleQuote() }
+                    Button("Inline Code", systemImage: "chevron.left.forwardslash.chevron.right") { store.toggleInlineCode() }
+                    Divider()
+                    Button("Insert Link…", systemImage: "link") { store.showInsertLinkSheet = true }
+                    Button("Clear Formatting", systemImage: "eraser") { store.clearFormatting() }
+                } label: {
+                    Label("More Format", systemImage: "list.bullet")
+                }
+                .help("Lists, Code, Link & Clear Formatting")
+
+                Button {
+                    store.showTagPopover.toggle()
+                } label: {
+                    Label("Templates", systemImage: "tag")
+                }
+                .popover(isPresented: $store.showTagPopover, arrowEdge: .bottom) {
+                    MacTagPopover { snippet in
+                        store.insertTextAtCursor(snippet)
+                    }
+                }
+                .help("Insert Templates & Snippets")
+            }
+
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    withAnimation(.snappy(duration: 0.16)) {
+                        store.showFindBar.toggle()
+                        if store.showFindBar { store.recomputeFindMatches() }
+                    }
+                } label: {
+                    Label("Find", systemImage: "magnifyingglass")
+                }
+                .help("Find & Replace (⌘F)")
+
+                Menu {
+                    Button("New iCloud Note", systemImage: "icloud.and.arrow.up") { store.newICloudNote() }
+                    Button("Sync Now", systemImage: "arrow.triangle.2.circlepath") { store.syncICloudNow() }
+                    Button("Open iCloud Folder in Finder", systemImage: "folder") { store.openICloudFolderInFinder() }
+                    Divider()
+                    Toggle("Auto-Sync iCloud Drive", isOn: $store.settings.icloudSyncEnabled)
+                } label: {
+                    Label("iCloud", systemImage: store.settings.icloudSyncEnabled ? "icloud.fill" : "icloud.slash")
+                }
+                .help("iCloud Drive Sync (Mac ↔ iPhone)")
+
+                Button {
+                    openSettings()
+                } label: {
+                    Label("Settings", systemImage: "gearshape")
+                }
+                .help("Settings (⌘,)")
             }
         }
         .preferredColorScheme(store.settings.theme.colorScheme)
@@ -98,9 +179,7 @@ struct MacMainView: View {
             for provider in providers {
                 _ = provider.loadObject(ofClass: URL.self) { url, _ in
                     if let url {
-                        Task { @MainActor in
-                            store.openURL(url)
-                        }
+                        Task { @MainActor in store.openURL(url) }
                     }
                 }
             }
@@ -109,76 +188,16 @@ struct MacMainView: View {
     }
 
     private var tabBar: some View {
-        HStack(spacing: 4) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    ForEach(store.tabs) { tab in
-                        tabChip(tab)
-                    }
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(store.tabs) { tab in
+                    tabChip(tab)
                 }
-                .padding(.vertical, 5)
             }
-
-            Button {
-                withAnimation(.snappy(duration: 0.18)) {
-                    store.newTab()
-                }
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 12, weight: .semibold))
-                    .frame(width: 26, height: 26)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.borderless)
-            .help("New Tab (⌘T)")
-
-            Spacer(minLength: 8)
-
-            // Quick iCloud Sync menu
-            Menu {
-                Button("New iCloud Note", systemImage: "icloud.and.arrow.up") {
-                    store.newICloudNote()
-                }
-                Button("Sync Now", systemImage: "arrow.triangle.2.circlepath") {
-                    store.syncICloudNow()
-                }
-                Button("Open iCloud Folder in Finder", systemImage: "folder") {
-                    store.openICloudFolderInFinder()
-                }
-                Divider()
-                Toggle("Auto-Sync iCloud Drive", isOn: $store.settings.icloudSyncEnabled)
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: store.settings.icloudSyncEnabled ? "icloud.fill" : "icloud.slash")
-                        .font(.system(size: 12))
-                        .foregroundStyle(store.settings.icloudSyncEnabled ? Color.accentColor : Color.secondary)
-                    if store.icloudSyncedCount > 0 {
-                        Text("\(store.icloudSyncedCount)")
-                            .font(.system(size: 11, weight: .medium, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(Color(nsColor: .controlBackgroundColor).opacity(0.65), in: Capsule())
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .help("iCloud Drive Sync (Mac ↔ iPhone)")
-
-            Button {
-                openSettings()
-            } label: {
-                Image(systemName: "gearshape")
-                    .font(.system(size: 13))
-                    .frame(width: 26, height: 26)
-            }
-            .buttonStyle(.borderless)
-            .help("Settings (⌘,)")
+            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 12)
-        .frame(height: 38)
+        .frame(height: 32)
         .background(.bar)
         .overlay(alignment: .bottom) {
             Divider()
@@ -189,166 +208,55 @@ struct MacMainView: View {
         let isActive = store.activeTabID == tab.id
         return HStack(spacing: 6) {
             Image(systemName: tab.isICloudNote ? "icloud" : "doc.text")
-                .font(.system(size: 11))
+                .font(.system(size: 10.5))
                 .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
 
             Text(tab.displayTitle)
-                .font(.system(size: 12, weight: isActive ? .semibold : .regular))
+                .font(.system(size: 11.5, weight: isActive ? .semibold : .regular))
                 .foregroundStyle(isActive ? .primary : .secondary)
                 .lineLimit(1)
 
             if tab.isDirty {
                 Circle()
                     .fill(Color.accentColor)
-                    .frame(width: 6, height: 6)
+                    .frame(width: 5.5, height: 5.5)
             }
 
             Button {
-                withAnimation(.snappy(duration: 0.16)) {
-                    store.closeTab(tab.id)
-                }
+                withAnimation(.snappy(duration: 0.16)) { store.closeTab(tab.id) }
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .bold))
+                    .font(.system(size: 8.5, weight: .bold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 16, height: 16)
+                    .frame(width: 15, height: 15)
                     .background(Color.primary.opacity(0.06), in: Circle())
             }
             .buttonStyle(.plain)
             .opacity(isActive ? 0.9 : 0.45)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .frame(minWidth: 110, maxWidth: 215)
+        .padding(.vertical, 3.5)
+        .frame(minWidth: 105, maxWidth: 210)
         .background(
-            RoundedRectangle(cornerRadius: 8)
+            RoundedRectangle(cornerRadius: 7)
                 .fill(isActive ? Color(nsColor: .textBackgroundColor) : Color.clear)
-                .shadow(color: isActive ? .black.opacity(0.07) : .clear, radius: 2, y: 1)
+                .shadow(color: isActive ? .black.opacity(0.06) : .clear, radius: 1.5, y: 0.5)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(isActive ? Color(nsColor: .separatorColor).opacity(0.65) : Color.clear, lineWidth: 0.8)
+            RoundedRectangle(cornerRadius: 7)
+                .stroke(isActive ? Color(nsColor: .separatorColor).opacity(0.6) : Color.clear, lineWidth: 0.7)
         )
-        .contentShape(RoundedRectangle(cornerRadius: 8))
+        .contentShape(RoundedRectangle(cornerRadius: 7))
         .onTapGesture {
-            withAnimation(.snappy(duration: 0.14)) {
-                store.activeTabID = tab.id
-            }
+            withAnimation(.snappy(duration: 0.14)) { store.activeTabID = tab.id }
         }
-    }
-
-    private var formattingToolbar: some View {
-        HStack(spacing: 6) {
-            if !store.isPreviewingMarkdown {
-                Menu {
-                    Button("Title (H1)") { store.applyRustFormat(.heading1) }
-                    Button("Heading (H2)") { store.applyRustFormat(.heading2) }
-                    Button("Subheading (H3)") { store.applyRustFormat(.heading3) }
-                    Divider()
-                    Button("Body Text") { store.applyRustFormat(.body) }
-                } label: {
-                    Label("Style", systemImage: "textformat.size")
-                        .font(.system(size: 12, weight: .medium))
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .help("Heading & paragraph style")
-
-                Divider().frame(height: 15)
-
-                fmtButton("bold", help: "Bold (⌘B)") { store.applyRustFormat(.bold) }
-                fmtButton("italic", help: "Italic (⌘I)") { store.applyRustFormat(.italic) }
-                fmtButton("chevron.left.forwardslash.chevron.right", help: "Inline Code") {
-                    store.applyRustFormat(.inlineCode)
-                }
-
-                Divider().frame(height: 15)
-
-                fmtButton("list.bullet", help: "Bulleted List") { store.applyRustFormat(.bulletList) }
-                fmtButton("list.number", help: "Numbered List") { store.applyRustFormat(.numberedList) }
-                fmtButton("checklist", help: "Checklist (- [ ])") { store.applyRustFormat(.checklist) }
-
-                Divider().frame(height: 15)
-
-                fmtButton("link", help: "Insert Link… (⌘K)") { store.showInsertLinkSheet = true }
-
-                Button {
-                    store.applyRustFormat(.clearFormatting)
-                } label: {
-                    Label("Clear", systemImage: "eraser")
-                        .font(.system(size: 12))
-                }
-                .buttonStyle(.borderless)
-                .help("Clear Markdown formatting on selection or line")
-
-                Divider().frame(height: 15)
-
-                Button {
-                    store.showTagPopover.toggle()
-                } label: {
-                    Label("Tags", systemImage: "tag")
-                        .font(.system(size: 12))
-                }
-                .buttonStyle(.borderless)
-                .popover(isPresented: $store.showTagPopover, arrowEdge: .bottom) {
-                    MacTagPopover { snippet in
-                        store.insertTextAtCursor(snippet)
-                    }
-                }
-                .help("Insert Markdown tag or quick template")
-            } else {
-                Label("Markdown Preview — click any checkbox to toggle", systemImage: "eye")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer()
-
-            Picker("", selection: $store.isPreviewingMarkdown) {
-                Text("Edit").tag(false)
-                Text("Preview").tag(true)
-            }
-            .pickerStyle(.segmented)
-            .frame(width: 126)
-            .controlSize(.small)
-            .help("Toggle Markdown Preview (⇧⌘M)")
-
-            Button {
-                withAnimation(.snappy(duration: 0.16)) {
-                    store.showFindBar.toggle()
-                    if store.showFindBar { store.recomputeFindMatches() }
-                }
-            } label: {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(store.showFindBar ? Color.accentColor : Color.primary)
-                    .frame(width: 26, height: 24)
-            }
-            .buttonStyle(.borderless)
-            .help("Find & Replace (⌘F)")
-        }
-        .padding(.horizontal, 14)
-        .frame(height: 36)
-        .background(Color(nsColor: .windowBackgroundColor))
-        .overlay(alignment: .bottom) {
-            Divider()
-        }
-    }
-
-    private func fmtButton(_ systemImage: String, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 12.5, weight: .medium))
-                .frame(width: 26, height: 24)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.borderless)
-        .help(help)
     }
 
     private func statusBar(_ tab: MacNoteTab) -> some View {
-        let (ln, col) = tab.lineAndCol(forUtf16Offset: store.selectedRange.location)
-        let chars = tab.charCountExcludingNewlines
+        let visibleText = store.textView?.string ?? tab.content
+        let (ln, col) = lineAndCol(in: visibleText, offset: store.selectedRange.location)
+        let chars = visibleText.reduce(0) { $0 + ($1 == "\n" || $1 == "\r" ? 0 : 1) }
+        let words = visibleText.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).count
 
         return HStack(spacing: 12) {
             Button("Ln \(ln), Col \(col)") {
@@ -366,7 +274,7 @@ struct MacMainView: View {
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
             } else {
-                Text("\(chars) characters · \(tab.wordCount) words")
+                Text("\(chars) characters · \(words) words")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
             }
@@ -406,12 +314,44 @@ struct MacMainView: View {
             .fixedSize()
             .font(.system(size: 11.5))
             .foregroundStyle(.secondary)
+
+            Divider().frame(height: 11)
+
+            // 1-click hide Status Bar (can be re-enabled in View → Status Bar or Settings)
+            Button {
+                withAnimation(.snappy(duration: 0.16)) {
+                    store.settings.showStatusBar = false
+                    store.saveSettings()
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .buttonStyle(.plain)
+            .help("Hide Status Bar (show again via View → Status Bar or Settings)")
         }
         .padding(.horizontal, 16)
-        .frame(height: 27)
+        .frame(height: 26)
         .background(.bar)
         .overlay(alignment: .top) {
             Divider()
         }
+    }
+
+    private func lineAndCol(in text: String, offset: Int) -> (Int, Int) {
+        let ns = text as NSString
+        let clamped = max(0, min(offset, ns.length))
+        var line = 1
+        var lineStart = 0
+        var i = 0
+        while i < clamped {
+            if ns.character(at: i) == 10 {
+                line += 1
+                lineStart = i + 1
+            }
+            i += 1
+        }
+        return (line, (clamped - lineStart) + 1)
     }
 }

@@ -1,14 +1,15 @@
 import AppKit
 import SwiftUI
 
-/// Native AppKit `NSTextView` wrapped for SwiftUI:
-/// - True Apple CoreText typography & 120Hz ProMotion smooth inertial scrolling
-/// - Native Vietnamese Telex/VNI IME, Dictation, Services, Spell Check & Print
-/// - Live Find & Replace match highlighting via `NSLayoutManager` temporary attributes (zero Undo pollution)
-/// - Optional sleek Line Numbers gutter (`NSRulerView`)
+/// True single-pane Live WYSIWYG `NSTextView` for macOS:
+/// - Bold, Italic, Underline, Headings, Checklists, Bullets, Quotes, Inline Code & clickable Links render LIVE as you type!
+/// - Clicking directly on `☐` or `☑` toggles the checkbox in place with smooth strikethrough!
+/// - Typing `# `, `## `, `### `, `- `, or `[] ` auto-formats the line live!
+/// - Serializes cleanly to standard Markdown/plain text for saving & Mac ↔ iPhone iCloud Drive sync.
 struct MacTextView: NSViewRepresentable {
     let tabID: UUID
-    @Binding var text: String
+    let markdownText: String
+    let externalRevision: Int
     let font: NSFont
     let wordWrap: Bool
     let showLineNumbers: Bool
@@ -16,7 +17,8 @@ struct MacTextView: NSViewRepresentable {
     let spellCheck: Bool
     let findMatches: [NSRange]
     let activeMatchIndex: Int?
-    let onTextViewReady: (NSTextView) -> Void
+    let onTextViewReady: (ProNotepadNSTextView) -> Void
+    let onMarkdownChanged: (String) -> Void
     let onSelectionChange: (NSRange) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -34,7 +36,7 @@ struct MacTextView: NSViewRepresentable {
 
         let textView = ProNotepadNSTextView()
         textView.delegate = context.coordinator
-        textView.isRichText = false
+        textView.isRichText = true
         textView.importsGraphics = false
         textView.allowsUndo = true
         textView.isEditable = true
@@ -49,15 +51,20 @@ struct MacTextView: NSViewRepresentable {
         textView.backgroundColor = .textBackgroundColor
         textView.textColor = .labelColor
         textView.insertionPointColor = .controlAccentColor
-        textView.textContainerInset = NSSize(width: 30, height: 22)
+        textView.textContainerInset = NSSize(width: 34, height: 24)
         textView.autoresizingMask = [.width]
         textView.minSize = NSSize(width: 0, height: 0)
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = !wordWrap
+        textView.baseFont = font
+        textView.onDidMutateRichText = { [weak coord = context.coordinator] tv in
+            coord?.syncMarkdownFromTextView(tv)
+        }
 
-        applyTypography(to: textView, font: font)
-        textView.string = text
+        let attr = MacWysiwygCodec.attributedString(fromMarkdown: markdownText, baseFont: font)
+        textView.textStorage?.setAttributedString(attr)
+        textView.typingAttributes = MacWysiwygCodec.bodyAttributes(baseFont: font)
 
         scrollView.documentView = textView
 
@@ -67,7 +74,8 @@ struct MacTextView: NSViewRepresentable {
         scrollView.rulersVisible = showLineNumbers
 
         context.coordinator.lastTabID = tabID
-        context.coordinator.textView = textView
+        context.coordinator.lastFont = font
+        context.coordinator.lastExternalRevision = externalRevision
         DispatchQueue.main.async {
             onTextViewReady(textView)
         }
@@ -77,16 +85,31 @@ struct MacTextView: NSViewRepresentable {
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         context.coordinator.parent = self
         guard let tv = scrollView.documentView as? ProNotepadNSTextView else { return }
+        tv.baseFont = font
 
         let switchedTab = context.coordinator.lastTabID != tabID
-        if switchedTab {
-            context.coordinator.lastTabID = tabID
-            tv.undoManager?.removeAllActions()
-        }
+        let fontChanged = context.coordinator.lastFont != font
+        let externalChanged = context.coordinator.lastExternalRevision != externalRevision
 
-        // Sync font & generous paragraph spacing
-        if tv.font != font {
-            applyTypography(to: tv, font: font)
+        if switchedTab || fontChanged || externalChanged {
+            let savedSel = tv.selectedRange()
+            let mdSource = switchedTab || externalChanged
+                ? markdownText
+                : MacWysiwygCodec.markdown(from: tv.attributedString(), baseFontSize: context.coordinator.lastFont.pointSize)
+
+            context.coordinator.isProgrammaticUpdate = true
+            let attr = MacWysiwygCodec.attributedString(fromMarkdown: mdSource, baseFont: font)
+            tv.textStorage?.setAttributedString(attr)
+            tv.typingAttributes = MacWysiwygCodec.bodyAttributes(baseFont: font)
+            let maxLen = (tv.string as NSString).length
+            tv.setSelectedRange(NSRange(location: min(savedSel.location, maxLen), length: 0))
+            if switchedTab {
+                tv.undoManager?.removeAllActions()
+            }
+            context.coordinator.isProgrammaticUpdate = false
+            context.coordinator.lastTabID = tabID
+            context.coordinator.lastFont = font
+            context.coordinator.lastExternalRevision = externalRevision
         }
 
         // Sync Word Wrap
@@ -96,7 +119,7 @@ struct MacTextView: NSViewRepresentable {
             if wordWrap {
                 container.widthTracksTextView = true
                 container.containerSize = NSSize(
-                    width: max(100, scrollView.contentSize.width - 60),
+                    width: max(120, scrollView.contentSize.width - 68),
                     height: CGFloat.greatestFiniteMagnitude
                 )
             } else {
@@ -108,47 +131,17 @@ struct MacTextView: NSViewRepresentable {
             }
         }
 
-        // Sync Spell Check
         tv.isContinuousSpellCheckingEnabled = spellCheck
         tv.isAutomaticSpellingCorrectionEnabled = spellCheck
 
-        // Sync Line Numbers gutter
         if scrollView.rulersVisible != showLineNumbers {
             scrollView.hasVerticalRuler = showLineNumbers
             scrollView.rulersVisible = showLineNumbers
         }
         scrollView.verticalRulerView?.needsDisplay = true
 
-        // Sync text only when externally updated (tab switch, format, iCloud sync, replace)
-        if tv.string != text && !tv.hasMarkedText() {
-            let saved = tv.selectedRange()
-            tv.string = text
-            let len = (text as NSString).length
-            let loc = min(saved.location, len)
-            tv.setSelectedRange(NSRange(location: loc, length: 0))
-            applyTypography(to: tv, font: font)
-        }
-
-        // Apply non-destructive Find & Replace match highlights via NSLayoutManager
         applyMatchHighlights(to: tv, matches: findMatches, activeIndex: activeMatchIndex)
         onTextViewReady(tv)
-    }
-
-    private func applyTypography(to tv: NSTextView, font: NSFont) {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineHeightMultiple = 1.48
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: NSColor.labelColor,
-            .paragraphStyle: paragraph,
-        ]
-        tv.font = font
-        tv.typingAttributes = attrs
-        if let storage = tv.textStorage, storage.length > 0 {
-            storage.beginEditing()
-            storage.addAttributes(attrs, range: NSRange(location: 0, length: storage.length))
-            storage.endEditing()
-        }
     }
 
     private func applyMatchHighlights(to tv: NSTextView, matches: [NSRange], activeIndex: Int?) {
@@ -173,21 +166,27 @@ struct MacTextView: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: MacTextView
         var lastTabID: UUID?
-        weak var textView: NSTextView?
+        var lastFont: NSFont = NSFont.systemFont(ofSize: 15)
+        var lastExternalRevision: Int = 0
+        var isProgrammaticUpdate = false
 
         init(_ parent: MacTextView) {
             self.parent = parent
         }
 
-        func textDidChange(_ notification: Notification) {
-            guard let tv = notification.object as? NSTextView else { return }
-            let updated = tv.string
-            if parent.text != updated {
-                parent.text = updated
-            }
+        func syncMarkdownFromTextView(_ tv: ProNotepadNSTextView) {
+            guard !isProgrammaticUpdate else { return }
+            let md = MacWysiwygCodec.markdown(from: tv.attributedString(), baseFontSize: tv.baseFont.pointSize)
+            parent.onMarkdownChanged(md)
             parent.onSelectionChange(tv.selectedRange())
             tv.enclosingScrollView?.verticalRulerView?.needsDisplay = true
             tv.needsDisplay = true
+        }
+
+        func textDidChange(_ notification: Notification) {
+            guard let tv = notification.object as? ProNotepadNSTextView, !isProgrammaticUpdate else { return }
+            tv.handleLiveMarkdownShortcutsIfNeeded()
+            syncMarkdownFromTextView(tv)
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
@@ -198,35 +197,21 @@ struct MacTextView: NSViewRepresentable {
         }
 
         func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-            if parent.autoIndent && commandSelector == #selector(NSResponder.insertNewline(_:)) {
-                let ns = textView.string as NSString
-                let sel = textView.selectedRange()
-                let lineRange = ns.lineRange(for: NSRange(location: min(sel.location, ns.length), length: 0))
-                let line = ns.substring(with: lineRange)
-                var prefix = ""
-                for ch in line {
-                    if ch == " " || ch == "\t" {
-                        prefix.append(ch)
-                    } else {
-                        break
-                    }
-                }
-                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-                if (trimmed.hasPrefix("- [ ] ") || trimmed.hasPrefix("- [x] ")) && trimmed.count > 6 {
-                    prefix += "- [ ] "
-                }
-                if !prefix.isEmpty {
-                    textView.insertText("\n" + prefix, replacementRange: sel)
-                    return true
-                }
+            guard let tv = textView as? ProNotepadNSTextView else { return false }
+            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                return tv.handleSmartReturn(autoIndent: parent.autoIndent)
             }
             return false
         }
     }
 }
 
-/// Custom `NSTextView` subclass that paints a subtle, calm active-line highlight just like pro Mac editors.
+/// Live WYSIWYG `NSTextView` with clickable checkboxes (`☐` / `☑`), active-line highlight,
+/// live Markdown shortcuts (`# `, `## `, `- `, `[] `), and rich formatting commands.
 final class ProNotepadNSTextView: NSTextView {
+    var baseFont: NSFont = NSFont.systemFont(ofSize: 15)
+    var onDidMutateRichText: ((ProNotepadNSTextView) -> Void)?
+
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
         guard selectedRange().length == 0,
@@ -239,9 +224,7 @@ final class ProNotepadNSTextView: NSTextView {
         let lineRange = ns.lineRange(for: NSRange(location: loc, length: 0))
         let glyphRange = lm.glyphRange(forCharacterRange: lineRange, actualCharacterRange: nil)
         var lineRect = lm.boundingRect(forGlyphRange: glyphRange, in: tc)
-        if lineRect.height == 0 {
-            lineRect = lm.extraLineFragmentRect
-        }
+        if lineRect.height == 0 { lineRect = lm.extraLineFragmentRect }
         guard lineRect.height > 0 else { return }
 
         let highlightRect = NSRect(
@@ -250,8 +233,385 @@ final class ProNotepadNSTextView: NSTextView {
             width: bounds.width,
             height: lineRect.height
         )
-        NSColor.controlAccentColor.withAlphaComponent(0.055).setFill()
+        NSColor.controlAccentColor.withAlphaComponent(0.05).setFill()
         highlightRect.fill()
+    }
+
+    /// Click directly on `☐` or `☑` anywhere in the editor to toggle checked/unchecked live!
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        let charIdx = characterIndexForInsertion(at: point)
+        let ns = string as NSString
+        if charIdx < ns.length {
+            let lineRange = ns.lineRange(for: NSRange(location: charIdx, length: 0))
+            let offsetInLine = charIdx - lineRange.location
+            let lineStr = ns.substring(with: lineRange)
+            if offsetInLine <= 2 && (lineStr.hasPrefix("☐  ") || lineStr.hasPrefix("☑  ")) {
+                toggleCheckboxAtLine(lineRange: lineRange)
+                return
+            }
+        }
+        super.mouseDown(with: event)
+    }
+
+    func toggleCheckboxAtLine(lineRange: NSRange) {
+        guard let storage = textStorage else { return }
+        let ns = string as NSString
+        let lineStr = ns.substring(with: lineRange)
+        let hasNewline = lineStr.hasSuffix("\n")
+        let contentLen = hasNewline ? max(0, lineRange.length - 1) : lineRange.length
+        let bodyRange = NSRange(location: lineRange.location + 3, length: max(0, contentLen - 3))
+        let iconRange = NSRange(location: lineRange.location, length: 3)
+
+        storage.beginEditing()
+        if lineStr.hasPrefix("☐  ") {
+            storage.replaceCharacters(in: iconRange, with: "☑  ")
+            storage.addAttributes([
+                .foregroundColor: NSColor.secondaryLabelColor,
+                .strikethroughStyle: NSUnderlineStyle.single.rawValue,
+            ], range: bodyRange)
+        } else if lineStr.hasPrefix("☑  ") {
+            storage.replaceCharacters(in: iconRange, with: "☐  ")
+            storage.addAttributes([
+                .foregroundColor: NSColor.labelColor,
+                .strikethroughStyle: 0,
+            ], range: bodyRange)
+        }
+        storage.endEditing()
+        onDidMutateRichText?(self)
+    }
+
+    /// Auto-converts `# `, `## `, `### `, `- `, and `[] ` live as you type at line start!
+    func handleLiveMarkdownShortcutsIfNeeded() {
+        guard !hasMarkedText(), let storage = textStorage else { return }
+        let sel = selectedRange()
+        guard sel.length == 0 else { return }
+        let ns = string as NSString
+        let lineRange = ns.lineRange(for: NSRange(location: min(sel.location, ns.length), length: 0))
+        let prefixLen = sel.location - lineRange.location
+        guard prefixLen >= 2 && prefixLen <= 4 else { return }
+        let typed = ns.substring(with: NSRange(location: lineRange.location, length: prefixLen))
+
+        let triggerRange = NSRange(location: lineRange.location, length: prefixLen)
+        switch typed {
+        case "# ":
+            storage.replaceCharacters(in: triggerRange, with: "")
+            applyHeading(level: 1)
+        case "## ":
+            storage.replaceCharacters(in: triggerRange, with: "")
+            applyHeading(level: 2)
+        case "### ":
+            storage.replaceCharacters(in: triggerRange, with: "")
+            applyHeading(level: 3)
+        case "- ", "* ":
+            storage.replaceCharacters(in: triggerRange, with: NSAttributedString(string: "•  ", attributes: [
+                .font: MacWysiwygCodec.font(base: baseFont, bold: true),
+                .foregroundColor: NSColor.controlAccentColor,
+                .paragraphStyle: MacWysiwygCodec.baseParagraphStyle(),
+            ]))
+            typingAttributes = MacWysiwygCodec.bodyAttributes(baseFont: baseFont)
+        case "[] ":
+            storage.replaceCharacters(in: triggerRange, with: NSAttributedString(string: "☐  ", attributes: [
+                .font: MacWysiwygCodec.font(base: baseFont, bold: true, scale: 1.05),
+                .foregroundColor: NSColor.controlAccentColor,
+                .paragraphStyle: MacWysiwygCodec.baseParagraphStyle(),
+            ]))
+            typingAttributes = MacWysiwygCodec.bodyAttributes(baseFont: baseFont)
+        default:
+            break
+        }
+    }
+
+    func handleSmartReturn(autoIndent: Bool) -> Bool {
+        let ns = string as NSString
+        let sel = selectedRange()
+        let lineRange = ns.lineRange(for: NSRange(location: min(sel.location, ns.length), length: 0))
+        let line = ns.substring(with: lineRange)
+        let cleanLine = line.trimmingCharacters(in: .newlines)
+
+        // Pressing Enter on an empty bullet/checkbox exits the list cleanly
+        if cleanLine == "☐  " || cleanLine == "☑  " || cleanLine == "•  " {
+            let delLen = line.hasSuffix("\n") ? lineRange.length - 1 : lineRange.length
+            textStorage?.replaceCharacters(in: NSRange(location: lineRange.location, length: delLen), with: "")
+            typingAttributes = MacWysiwygCodec.bodyAttributes(baseFont: baseFont)
+            onDidMutateRichText?(self)
+            return true
+        }
+
+        // Pressing Enter inside a Heading resets the next line to clean Body text!
+        let curAttrs = typingAttributes
+        let isHeading = (curAttrs[MacWysiwygCodec.headingLevelKey] as? Int) != nil
+        if isHeading {
+            let bodyAttrs = MacWysiwygCodec.bodyAttributes(baseFont: baseFont)
+            insertText(NSAttributedString(string: "\n", attributes: bodyAttrs), replacementRange: sel)
+            typingAttributes = bodyAttrs
+            onDidMutateRichText?(self)
+            return true
+        }
+
+        // Continue checklist or bullet automatically!
+        if cleanLine.hasPrefix("☐  ") || cleanLine.hasPrefix("☑  ") {
+            let out = NSMutableAttributedString(string: "\n", attributes: MacWysiwygCodec.bodyAttributes(baseFont: baseFont))
+            out.append(NSAttributedString(string: "☐  ", attributes: [
+                .font: MacWysiwygCodec.font(base: baseFont, bold: true, scale: 1.05),
+                .foregroundColor: NSColor.controlAccentColor,
+                .paragraphStyle: MacWysiwygCodec.baseParagraphStyle(),
+            ]))
+            insertText(out, replacementRange: sel)
+            typingAttributes = MacWysiwygCodec.bodyAttributes(baseFont: baseFont)
+            onDidMutateRichText?(self)
+            return true
+        }
+
+        if cleanLine.hasPrefix("•  ") {
+            let out = NSMutableAttributedString(string: "\n", attributes: MacWysiwygCodec.bodyAttributes(baseFont: baseFont))
+            out.append(NSAttributedString(string: "•  ", attributes: [
+                .font: MacWysiwygCodec.font(base: baseFont, bold: true),
+                .foregroundColor: NSColor.controlAccentColor,
+                .paragraphStyle: MacWysiwygCodec.baseParagraphStyle(),
+            ]))
+            insertText(out, replacementRange: sel)
+            typingAttributes = MacWysiwygCodec.bodyAttributes(baseFont: baseFont)
+            onDidMutateRichText?(self)
+            return true
+        }
+
+        if autoIndent {
+            var indent = ""
+            for ch in cleanLine {
+                if ch == " " || ch == "\t" { indent.append(ch) } else { break }
+            }
+            if !indent.isEmpty {
+                insertText("\n" + indent, replacementRange: sel)
+                return true
+            }
+        }
+        return false
+    }
+
+    // MARK: - Live WYSIWYG Formatting Commands
+
+    func toggleFontTrait(_ trait: NSFontTraitMask) {
+        let fm = NSFontManager.shared
+        let sel = selectedRange()
+
+        if sel.length == 0 {
+            let current = (typingAttributes[.font] as? NSFont) ?? baseFont
+            let hasTrait = current.fontDescriptor.symbolicTraits.contains(trait == .boldFontMask ? .bold : .italic)
+            let nextFont = hasTrait ? fm.convert(current, toNotHaveTrait: trait) : fm.convert(current, toHaveTrait: trait)
+            var attrs = typingAttributes
+            attrs[.font] = nextFont
+            typingAttributes = attrs
+            return
+        }
+
+        guard let storage = textStorage else { return }
+        let firstFont = (storage.attribute(.font, at: sel.location, effectiveRange: nil) as? NSFont) ?? baseFont
+        let remove = firstFont.fontDescriptor.symbolicTraits.contains(trait == .boldFontMask ? .bold : .italic)
+
+        storage.beginEditing()
+        storage.enumerateAttribute(.font, in: sel, options: []) { value, range, _ in
+            let f = (value as? NSFont) ?? baseFont
+            let converted = remove ? fm.convert(f, toNotHaveTrait: trait) : fm.convert(f, toHaveTrait: trait)
+            storage.addAttribute(.font, value: converted, range: range)
+        }
+        storage.endEditing()
+        onDidMutateRichText?(self)
+    }
+
+    func toggleUnderlineStyle() {
+        let sel = selectedRange()
+        if sel.length == 0 {
+            var attrs = typingAttributes
+            let cur = (attrs[.underlineStyle] as? Int) ?? 0
+            attrs[.underlineStyle] = cur == 0 ? NSUnderlineStyle.single.rawValue : 0
+            typingAttributes = attrs
+            return
+        }
+        guard let storage = textStorage else { return }
+        let cur = (storage.attribute(.underlineStyle, at: sel.location, effectiveRange: nil) as? Int) ?? 0
+        storage.beginEditing()
+        storage.addAttribute(.underlineStyle, value: cur == 0 ? NSUnderlineStyle.single.rawValue : 0, range: sel)
+        storage.endEditing()
+        onDidMutateRichText?(self)
+    }
+
+    func toggleInlineCodeStyle() {
+        let sel = selectedRange()
+        if sel.length == 0 {
+            var attrs = typingAttributes
+            let isCode = (attrs[MacWysiwygCodec.inlineCodeKey] as? Bool) == true
+            if isCode {
+                attrs[.font] = baseFont
+                attrs.removeValue(forKey: .backgroundColor)
+                attrs.removeValue(forKey: MacWysiwygCodec.inlineCodeKey)
+            } else {
+                attrs[.font] = MacWysiwygCodec.font(base: baseFont, scale: 0.94, monospace: true)
+                attrs[.backgroundColor] = NSColor.quaternaryLabelColor.withAlphaComponent(0.28)
+                attrs[MacWysiwygCodec.inlineCodeKey] = true
+            }
+            typingAttributes = attrs
+            return
+        }
+        guard let storage = textStorage else { return }
+        let isCode = (storage.attribute(MacWysiwygCodec.inlineCodeKey, at: sel.location, effectiveRange: nil) as? Bool) == true
+        storage.beginEditing()
+        if isCode {
+            storage.addAttribute(.font, value: baseFont, range: sel)
+            storage.removeAttribute(.backgroundColor, range: sel)
+            storage.removeAttribute(MacWysiwygCodec.inlineCodeKey, range: sel)
+        } else {
+            storage.addAttributes([
+                .font: MacWysiwygCodec.font(base: baseFont, scale: 0.94, monospace: true),
+                .backgroundColor: NSColor.quaternaryLabelColor.withAlphaComponent(0.28),
+                MacWysiwygCodec.inlineCodeKey: true,
+            ], range: sel)
+        }
+        storage.endEditing()
+        onDidMutateRichText?(self)
+    }
+
+    func applyHeading(level: Int) {
+        guard let storage = textStorage else { return }
+        let ns = string as NSString
+        let sel = selectedRange()
+        let lineRange = ns.lineRange(for: NSRange(location: min(sel.location, ns.length), length: sel.length))
+        let attrs = level == 0
+            ? MacWysiwygCodec.bodyAttributes(baseFont: baseFont)
+            : MacWysiwygCodec.headingAttributes(level: level, baseFont: baseFont)
+
+        storage.beginEditing()
+        if lineRange.length > 0 {
+            storage.setAttributes(attrs, range: lineRange)
+        }
+        storage.endEditing()
+        typingAttributes = attrs
+        onDidMutateRichText?(self)
+    }
+
+    func toggleChecklistOnSelection() {
+        guard let storage = textStorage else { return }
+        let ns = string as NSString
+        let sel = selectedRange()
+        let lineRange = ns.lineRange(for: NSRange(location: min(sel.location, ns.length), length: 0))
+        let lineStr = ns.substring(with: lineRange)
+
+        if lineStr.hasPrefix("☐  ") || lineStr.hasPrefix("☑  ") {
+            toggleCheckboxAtLine(lineRange: lineRange)
+            return
+        }
+
+        storage.beginEditing()
+        let prefix = NSAttributedString(string: "☐  ", attributes: [
+            .font: MacWysiwygCodec.font(base: baseFont, bold: true, scale: 1.05),
+            .foregroundColor: NSColor.controlAccentColor,
+            .paragraphStyle: MacWysiwygCodec.baseParagraphStyle(),
+        ])
+        storage.insert(prefix, at: lineRange.location)
+        storage.endEditing()
+        setSelectedRange(NSRange(location: sel.location + 3, length: sel.length))
+        typingAttributes = MacWysiwygCodec.bodyAttributes(baseFont: baseFont)
+        onDidMutateRichText?(self)
+    }
+
+    func toggleBulletOnSelection() {
+        guard let storage = textStorage else { return }
+        let ns = string as NSString
+        let sel = selectedRange()
+        let lineRange = ns.lineRange(for: NSRange(location: min(sel.location, ns.length), length: 0))
+        let lineStr = ns.substring(with: lineRange)
+
+        storage.beginEditing()
+        if lineStr.hasPrefix("•  ") {
+            storage.replaceCharacters(in: NSRange(location: lineRange.location, length: 3), with: "")
+            storage.endEditing()
+            setSelectedRange(NSRange(location: max(lineRange.location, sel.location - 3), length: sel.length))
+        } else {
+            let prefix = NSAttributedString(string: "•  ", attributes: [
+                .font: MacWysiwygCodec.font(base: baseFont, bold: true),
+                .foregroundColor: NSColor.controlAccentColor,
+                .paragraphStyle: MacWysiwygCodec.baseParagraphStyle(),
+            ])
+            storage.insert(prefix, at: lineRange.location)
+            storage.endEditing()
+            setSelectedRange(NSRange(location: sel.location + 3, length: sel.length))
+        }
+        typingAttributes = MacWysiwygCodec.bodyAttributes(baseFont: baseFont)
+        onDidMutateRichText?(self)
+    }
+
+    func toggleQuoteOnSelection() {
+        guard let storage = textStorage else { return }
+        let ns = string as NSString
+        let sel = selectedRange()
+        let lineRange = ns.lineRange(for: NSRange(location: min(sel.location, ns.length), length: sel.length))
+        let p = NSMutableParagraphStyle()
+        p.lineHeightMultiple = 1.46
+        p.firstLineHeadIndent = 14
+        p.headIndent = 14
+        let quoteAttrs: [NSAttributedString.Key: Any] = [
+            .font: MacWysiwygCodec.font(base: baseFont, italic: true),
+            .foregroundColor: NSColor.secondaryLabelColor,
+            .paragraphStyle: p,
+        ]
+        storage.beginEditing()
+        if lineRange.length > 0 {
+            storage.setAttributes(quoteAttrs, range: lineRange)
+        }
+        storage.endEditing()
+        typingAttributes = quoteAttrs
+        onDidMutateRichText?(self)
+    }
+
+    func insertRichLink(label: String, urlString: String) {
+        var attrs = MacWysiwygCodec.bodyAttributes(baseFont: baseFont)
+        attrs[.foregroundColor] = NSColor.linkColor
+        attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
+        if let url = URL(string: urlString) {
+            attrs[.link] = url
+        }
+        let linkAttr = NSAttributedString(string: label, attributes: attrs)
+        insertText(linkAttr, replacementRange: selectedRange())
+        typingAttributes = MacWysiwygCodec.bodyAttributes(baseFont: baseFont)
+        onDidMutateRichText?(self)
+    }
+
+    func insertMarkdownSnippetAsRichText(_ markdown: String) {
+        let rich = MacWysiwygCodec.attributedString(fromMarkdown: markdown, baseFont: baseFont)
+        insertText(rich, replacementRange: selectedRange())
+        typingAttributes = MacWysiwygCodec.bodyAttributes(baseFont: baseFont)
+        onDidMutateRichText?(self)
+    }
+
+    func clearRichFormatting() -> Bool {
+        guard let storage = textStorage else { return false }
+        let ns = string as NSString
+        let sel = selectedRange()
+        let targetRange: NSRange = sel.length > 0
+            ? sel
+            : ns.lineRange(for: NSRange(location: min(sel.location, ns.length), length: 0))
+        guard targetRange.length > 0 else {
+            typingAttributes = MacWysiwygCodec.bodyAttributes(baseFont: baseFont)
+            return false
+        }
+
+        let bodyAttrs = MacWysiwygCodec.bodyAttributes(baseFont: baseFont)
+        let rawSlice = ns.substring(with: targetRange)
+        let strippedText = rawSlice
+            .replacingOccurrences(of: "☐  ", with: "")
+            .replacingOccurrences(of: "☑  ", with: "")
+            .replacingOccurrences(of: "•  ", with: "")
+
+        storage.beginEditing()
+        if strippedText != rawSlice {
+            storage.replaceCharacters(in: targetRange, with: NSAttributedString(string: strippedText, attributes: bodyAttrs))
+        } else {
+            storage.setAttributes(bodyAttrs, range: targetRange)
+        }
+        storage.endEditing()
+        typingAttributes = bodyAttrs
+        onDidMutateRichText?(self)
+        return true
     }
 }
 

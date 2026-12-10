@@ -10,6 +10,7 @@ struct StatusFooterView: View {
     let onZoomIn: () -> Void
     let onZoomOut: () -> Void
     let onResetZoom: () -> Void
+    let onHideStatusBar: () -> Void
 
     var body: some View {
         let pos = tab.lineAndColumn(forUtf16Offset: selectionRange.location)
@@ -84,6 +85,14 @@ struct StatusFooterView: View {
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(.secondary)
             }
+
+            Button(action: onHideStatusBar) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .frame(width: 18, height: 18)
+            }
+            .buttonStyle(.plain)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)

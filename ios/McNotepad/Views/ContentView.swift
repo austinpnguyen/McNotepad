@@ -71,44 +71,32 @@ struct ContentView: View {
                         }
                     )
 
-                    Group {
-                        if isPreviewingMarkdown {
-                            MarkdownPreviewView(
-                                content: tab.content,
-                                baseFontSize: store.settings.effectiveFontSize,
-                                onToggleCheckboxLine: { lineIndex in
-                                    toggleCheckbox(in: tab, lineIndex: lineIndex)
+                    NotepadTextView(
+                        tabID: tab.id,
+                        text: contentBinding,
+                        font: store.settings.font.uiFont(size: store.settings.effectiveFontSize),
+                        wordWrap: store.settings.wordWrap,
+                        autoIndent: store.settings.autoIndent,
+                        spellCheck: store.settings.spellCheck,
+                        showKeyboardToolbar: store.settings.showKeyboardToolbar,
+                        findMatches: findState.matches,
+                        activeMatchIndex: findState.activeMatchIndex,
+                        controller: editorController,
+                        onFindTapped: {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                findState.isPresented.toggle()
+                                if findState.isPresented, let text = store.activeTab?.content {
+                                    findState.recomputeMatches(in: text)
                                 }
-                            )
-                        } else {
-                            NotepadTextView(
-                                tabID: tab.id,
-                                text: contentBinding,
-                                font: store.settings.font.uiFont(size: store.settings.effectiveFontSize),
-                                wordWrap: store.settings.wordWrap,
-                                autoIndent: store.settings.autoIndent,
-                                spellCheck: store.settings.spellCheck,
-                                showKeyboardToolbar: store.settings.showKeyboardToolbar,
-                                findMatches: findState.matches,
-                                activeMatchIndex: findState.activeMatchIndex,
-                                controller: editorController,
-                                onFindTapped: {
-                                    withAnimation(.easeInOut(duration: 0.16)) {
-                                        findState.isPresented.toggle()
-                                        if findState.isPresented, let text = store.activeTab?.content {
-                                            findState.recomputeMatches(in: text)
-                                        }
-                                    }
-                                },
-                                onTagPopupTapped: {
-                                    showTagPopup = true
-                                },
-                                onSelectionChanged: { range in
-                                    store.updateCursor(for: tab.id, location: range.location)
-                                }
-                            )
+                            }
+                        },
+                        onTagPopupTapped: {
+                            showTagPopup = true
+                        },
+                        onSelectionChanged: { range in
+                            store.updateCursor(for: tab.id, location: range.location)
                         }
-                    }
+                    )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(alignment: .leading) {
                         // Subtle swipe-open edge grabber when in Focus Mode (rail hidden)
@@ -156,6 +144,12 @@ struct ContentView: View {
                             onResetZoom: {
                                 store.settings.resetZoom()
                                 store.scheduleSave()
+                            },
+                            onHideStatusBar: {
+                                withAnimation(.easeInOut(duration: 0.16)) {
+                                    store.settings.showStatusBar = false
+                                    store.scheduleSave()
+                                }
                             }
                         )
                     }
@@ -173,9 +167,8 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showTagPopup) {
             TagSnippetSheet { snippet in
-                isPreviewingMarkdown = false
                 if editorController.textView != nil {
-                    editorController.insertText(snippet)
+                    editorController.insertMarkdownTemplate(snippet)
                 } else if let tab = store.activeTab {
                     let sep = tab.content.isEmpty || tab.content.hasSuffix("\n") ? "" : "\n"
                     store.updateContent(for: tab.id, content: tab.content + sep + snippet)
@@ -273,7 +266,7 @@ struct ContentView: View {
             Spacer(minLength: 4)
 
             // Prominent 1-tap Done button whenever keyboard is open!
-            if editorController.isEditing && !isPreviewingMarkdown {
+            if editorController.isEditing {
                 Button("Done") {
                     editorController.dismissKeyboard()
                 }
@@ -286,33 +279,13 @@ struct ContentView: View {
             }
 
             // Tag / Template snippet pop-up button
-            if !isPreviewingMarkdown {
-                Button {
-                    showTagPopup = true
-                } label: {
-                    Image(systemName: "tag")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(Color.primary)
-                        .frame(width: 28, height: 28)
-                }
-                .buttonStyle(.plain)
-            }
-
-            // Markdown Preview / Edit toggle
             Button {
-                editorController.dismissKeyboard()
-                withAnimation(.easeInOut(duration: 0.16)) {
-                    isPreviewingMarkdown.toggle()
-                }
+                showTagPopup = true
             } label: {
-                Image(systemName: isPreviewingMarkdown ? "pencil" : "eye")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(isPreviewingMarkdown ? Color.accentColor : Color.primary)
+                Image(systemName: "tag")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(Color.primary)
                     .frame(width: 28, height: 28)
-                    .background(
-                        isPreviewingMarkdown ? Color.accentColor.opacity(0.14) : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 7)
-                    )
             }
             .buttonStyle(.plain)
 
@@ -375,6 +348,17 @@ struct ContentView: View {
                             Label(
                                 store.settings.wordWrap ? "Word Wrap: On" : "Word Wrap: Off",
                                 systemImage: store.settings.wordWrap ? "checkmark.circle.fill" : "circle"
+                            )
+                        }
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                store.settings.showStatusBar.toggle()
+                                store.scheduleSave()
+                            }
+                        } label: {
+                            Label(
+                                store.settings.showStatusBar ? "Status Bar (Ln, Col): On" : "Status Bar (Ln, Col): Off",
+                                systemImage: store.settings.showStatusBar ? "checkmark.circle.fill" : "circle"
                             )
                         }
                         Button {

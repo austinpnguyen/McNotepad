@@ -32,8 +32,8 @@ struct McNotepadMacApp: App {
         }
         .defaultSize(width: 1020, height: 680)
         .windowStyle(.automatic)
+        .windowToolbarStyle(.unified(showsTitle: false))
         .commands {
-            // Native Apple File Menu
             CommandGroup(replacing: .newItem) {
                 Button("New Tab") { store.newTab() }
                     .keyboardShortcut("t", modifiers: .command)
@@ -82,7 +82,6 @@ struct McNotepadMacApp: App {
                     .keyboardShortcut("p", modifiers: .command)
             }
 
-            // Native Apple Edit Menu additions (Find, Replace, Go To, Time/Date, Search Web)
             CommandGroup(after: .pasteboard) {
                 Divider()
                 Button("Find…") {
@@ -116,31 +115,31 @@ struct McNotepadMacApp: App {
                     .keyboardShortcut("e", modifiers: .command)
             }
 
-            // Native Apple Format Menu
             CommandMenu("Format") {
-                Button("Bold") { store.applyRustFormat(.bold) }
+                Button("Bold") { store.toggleBold() }
                     .keyboardShortcut("b", modifiers: .command)
-                Button("Italic") { store.applyRustFormat(.italic) }
+                Button("Italic") { store.toggleItalic() }
                     .keyboardShortcut("i", modifiers: .command)
-                Button("Inline Code") { store.applyRustFormat(.inlineCode) }
+                Button("Underline") { store.toggleUnderline() }
+                    .keyboardShortcut("u", modifiers: .command)
+                Button("Inline Code") { store.toggleInlineCode() }
                 Divider()
-                Button("Title (H1)") { store.applyRustFormat(.heading1) }
-                Button("Heading (H2)") { store.applyRustFormat(.heading2) }
-                Button("Subheading (H3)") { store.applyRustFormat(.heading3) }
-                Button("Body Text") { store.applyRustFormat(.body) }
+                Button("Title (H1)") { store.setHeading(level: 1) }
+                Button("Heading (H2)") { store.setHeading(level: 2) }
+                Button("Subheading (H3)") { store.setHeading(level: 3) }
+                Button("Body Text") { store.setHeading(level: 0) }
                 Divider()
-                Button("Bulleted List") { store.applyRustFormat(.bulletList) }
-                Button("Numbered List") { store.applyRustFormat(.numberedList) }
-                Button("Checklist (- [ ])") { store.applyRustFormat(.checklist) }
+                Button("Checklist") { store.toggleChecklist() }
+                Button("Bulleted List") { store.toggleBulletList() }
+                Button("Blockquote") { store.toggleQuote() }
                 Button("Insert Link…") { store.showInsertLinkSheet = true }
                     .keyboardShortcut("k", modifiers: .command)
-                Button("Clear Formatting") { store.applyRustFormat(.clearFormatting) }
+                Button("Clear Formatting") { store.clearFormatting() }
                 Divider()
                 Toggle("Word Wrap", isOn: $store.settings.wordWrap)
                     .keyboardShortcut("z", modifiers: .option)
             }
 
-            // Native Apple View Menu
             CommandGroup(after: .toolbar) {
                 Button("Zoom In") { store.settings.zoomIn(); store.saveSettings() }
                     .keyboardShortcut("=", modifiers: .command)
@@ -149,10 +148,8 @@ struct McNotepadMacApp: App {
                 Button("Restore Default Zoom") { store.settings.resetZoom(); store.saveSettings() }
                     .keyboardShortcut("0", modifiers: .command)
                 Divider()
-                Toggle("Markdown Preview", isOn: $store.isPreviewingMarkdown)
-                    .keyboardShortcut("m", modifiers: [.command, .shift])
-                Toggle("Formatting Toolbar", isOn: $store.settings.showFormattingBar)
-                Toggle("Status Bar", isOn: $store.settings.showStatusBar)
+                Toggle("Status Bar (Ln, Col)", isOn: $store.settings.showStatusBar)
+                    .keyboardShortcut("b", modifiers: [.command, .shift])
                 Toggle("Line Numbers", isOn: $store.settings.showLineNumbers)
                 Divider()
                 Button("Sync iCloud Drive Now") { store.syncICloudNow() }

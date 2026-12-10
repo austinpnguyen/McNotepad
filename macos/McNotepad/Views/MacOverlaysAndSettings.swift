@@ -275,7 +275,7 @@ struct MacInsertLinkSheet: View {
         let trimmedURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
         let finalLabel = trimmedLabel.isEmpty ? trimmedURL : trimmedLabel
-        store.insertTextAtCursor("[\(finalLabel)](\(trimmedURL))")
+        store.insertRichLink(label: finalLabel, url: trimmedURL)
         dismiss()
     }
 }

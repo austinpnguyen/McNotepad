@@ -3,6 +3,9 @@ import UIKit
 
 final class NotepadEditorController: ObservableObject {
     weak var textView: UITextView?
+    var baseFont: UIFont = UIFont.systemFont(ofSize: 16)
+    var onRichMutation: (() -> Void)?
+
     @Published var selectedRange: NSRange = NSRange(location: 0, length: 0)
     @Published var canUndo: Bool = false
     @Published var canRedo: Bool = false
@@ -15,52 +18,63 @@ final class NotepadEditorController: ObservableObject {
 
     func undo() {
         textView?.undoManager?.undo()
+        onRichMutation?()
         refreshUndoState()
     }
 
     func redo() {
         textView?.undoManager?.redo()
+        onRichMutation?()
         refreshUndoState()
     }
 
     func insertText(_ string: String) {
         guard let tv = textView else { return }
         tv.insertText(string)
+        onRichMutation?()
         refreshUndoState()
     }
 
-    func toggleWrapSelection(marker: String, placeholder: String) {
+    func insertMarkdownTemplate(_ markdown: String) {
         guard let tv = textView else { return }
-        let ns = (tv.text ?? "") as NSString
+        let rich = iOSWysiwygCodec.attributedString(fromMarkdown: markdown, baseFont: baseFont)
         let sel = tv.selectedRange
-        let selected = sel.length > 0 ? ns.substring(with: sel) : ""
+        tv.textStorage.beginEditing()
+        tv.textStorage.replaceCharacters(in: sel, with: rich)
+        tv.textStorage.endEditing()
+        tv.selectedRange = NSRange(location: sel.location + rich.length, length: 0)
+        tv.typingAttributes = iOSWysiwygCodec.bodyAttributes(baseFont: baseFont)
+        onRichMutation?()
+        refreshUndoState()
+    }
 
+    func toggleTrait(_ trait: UIFontDescriptor.SymbolicTraits) {
+        guard let tv = textView else { return }
+        let sel = tv.selectedRange
         if sel.length == 0 {
-            let wrapped = "\(marker)\(placeholder)\(marker)"
-            tv.insertText(wrapped)
-            let start = sel.location + (marker as NSString).length
-            tv.selectedRange = NSRange(location: start, length: (placeholder as NSString).length)
-        } else if selected.hasPrefix(marker) && selected.hasSuffix(marker) && selected.count >= marker.count * 2 {
-            let inner = String(selected.dropFirst(marker.count).dropLast(marker.count))
-            if let startPos = tv.position(from: tv.beginningOfDocument, offset: sel.location),
-               let endPos = tv.position(from: startPos, offset: sel.length),
-               let textRange = tv.textRange(from: startPos, to: endPos)
-            {
-                tv.replace(textRange, withText: inner)
-                tv.selectedRange = NSRange(location: sel.location, length: (inner as NSString).length)
+            var attrs = tv.typingAttributes
+            let cur = (attrs[.font] as? UIFont) ?? baseFont
+            var traits = cur.fontDescriptor.symbolicTraits
+            if traits.contains(trait) { traits.remove(trait) } else { traits.insert(trait) }
+            if let desc = cur.fontDescriptor.withSymbolicTraits(traits) {
+                attrs[.font] = UIFont(descriptor: desc, size: cur.pointSize)
+                tv.typingAttributes = attrs
             }
-        } else {
-            let wrapped = "\(marker)\(selected)\(marker)"
-            if let startPos = tv.position(from: tv.beginningOfDocument, offset: sel.location),
-               let endPos = tv.position(from: startPos, offset: sel.length),
-               let textRange = tv.textRange(from: startPos, to: endPos)
-            {
-                tv.replace(textRange, withText: wrapped)
-                let start = sel.location + (marker as NSString).length
-                tv.selectedRange = NSRange(location: start, length: (selected as NSString).length)
+            return
+        }
+        let firstFont = (tv.textStorage.attribute(.font, at: sel.location, effectiveRange: nil) as? UIFont) ?? baseFont
+        let remove = firstFont.fontDescriptor.symbolicTraits.contains(trait)
+        tv.textStorage.beginEditing()
+        tv.textStorage.enumerateAttribute(.font, in: sel, options: []) { val, range, _ in
+            let f = (val as? UIFont) ?? baseFont
+            var traits = f.fontDescriptor.symbolicTraits
+            if remove { traits.remove(trait) } else { traits.insert(trait) }
+            if let desc = f.fontDescriptor.withSymbolicTraits(traits) {
+                tv.textStorage.addAttribute(.font, value: UIFont(descriptor: desc, size: f.pointSize), range: range)
             }
         }
-        refreshUndoState()
+        tv.textStorage.endEditing()
+        onRichMutation?()
     }
 
     func cycleHeadingOnCurrentLine() {
@@ -68,26 +82,21 @@ final class NotepadEditorController: ObservableObject {
         let ns = (tv.text ?? "") as NSString
         let sel = tv.selectedRange
         let lineRange = ns.lineRange(for: NSRange(location: min(sel.location, ns.length), length: 0))
-        let lineText = ns.substring(with: lineRange)
+        let currentLevel: Int = (lineRange.length > 0)
+            ? ((tv.textStorage.attribute(iOSWysiwygCodec.headingLevelKey, at: lineRange.location, effectiveRange: nil) as? Int) ?? 0)
+            : ((tv.typingAttributes[iOSWysiwygCodec.headingLevelKey] as? Int) ?? 0)
+        let nextLevel = (currentLevel + 1) % 4
+        let attrs = nextLevel == 0
+            ? iOSWysiwygCodec.bodyAttributes(baseFont: baseFont)
+            : iOSWysiwygCodec.headingAttributes(level: nextLevel, baseFont: baseFont)
 
-        let replacement: String
-        if lineText.hasPrefix("### ") {
-            replacement = String(lineText.dropFirst(4))
-        } else if lineText.hasPrefix("## ") {
-            replacement = "### " + lineText.dropFirst(3)
-        } else if lineText.hasPrefix("# ") {
-            replacement = "## " + lineText.dropFirst(2)
-        } else {
-            replacement = "# " + lineText
+        if lineRange.length > 0 {
+            tv.textStorage.beginEditing()
+            tv.textStorage.setAttributes(attrs, range: lineRange)
+            tv.textStorage.endEditing()
         }
-
-        if let startPos = tv.position(from: tv.beginningOfDocument, offset: lineRange.location),
-           let endPos = tv.position(from: startPos, offset: lineRange.length),
-           let textRange = tv.textRange(from: startPos, to: endPos)
-        {
-            tv.replace(textRange, withText: replacement)
-            refreshUndoState()
-        }
+        tv.typingAttributes = attrs
+        onRichMutation?()
     }
 
     func toggleChecklistOnCurrentLine() {
@@ -95,24 +104,39 @@ final class NotepadEditorController: ObservableObject {
         let ns = (tv.text ?? "") as NSString
         let sel = tv.selectedRange
         let lineRange = ns.lineRange(for: NSRange(location: min(sel.location, ns.length), length: 0))
-        let lineText = ns.substring(with: lineRange)
+        let lineStr = ns.substring(with: lineRange)
+        let hasNL = lineStr.hasSuffix("\n")
+        let contentLen = hasNL ? max(0, lineRange.length - 1) : lineRange.length
 
-        let replacement: String
-        if lineText.hasPrefix("- [ ] ") {
-            replacement = "- [x] " + lineText.dropFirst(6)
-        } else if lineText.hasPrefix("- [x] ") || lineText.hasPrefix("- [X] ") {
-            replacement = String(lineText.dropFirst(6))
+        tv.textStorage.beginEditing()
+        if lineStr.hasPrefix("☐  ") {
+            let iconRange = NSRange(location: lineRange.location, length: 3)
+            let bodyRange = NSRange(location: lineRange.location + 3, length: max(0, contentLen - 3))
+            tv.textStorage.replaceCharacters(in: iconRange, with: "☑  ")
+            tv.textStorage.addAttributes([
+                .foregroundColor: UIColor.secondaryLabel,
+                .strikethroughStyle: NSUnderlineStyle.single.rawValue,
+            ], range: bodyRange)
+        } else if lineStr.hasPrefix("☑  ") {
+            let iconRange = NSRange(location: lineRange.location, length: 3)
+            let bodyRange = NSRange(location: lineRange.location + 3, length: max(0, contentLen - 3))
+            tv.textStorage.replaceCharacters(in: iconRange, with: "☐  ")
+            tv.textStorage.addAttributes([
+                .foregroundColor: UIColor.label,
+                .strikethroughStyle: 0,
+            ], range: bodyRange)
         } else {
-            replacement = "- [ ] " + lineText
+            let prefix = NSAttributedString(string: "☐  ", attributes: [
+                .font: iOSWysiwygCodec.font(base: baseFont, bold: true, scale: 1.08),
+                .foregroundColor: UIColor.tintColor,
+                .paragraphStyle: iOSWysiwygCodec.paragraphStyle(),
+            ])
+            tv.textStorage.insert(prefix, at: lineRange.location)
+            tv.selectedRange = NSRange(location: sel.location + 3, length: sel.length)
         }
-
-        if let startPos = tv.position(from: tv.beginningOfDocument, offset: lineRange.location),
-           let endPos = tv.position(from: startPos, offset: lineRange.length),
-           let textRange = tv.textRange(from: startPos, to: endPos)
-        {
-            tv.replace(textRange, withText: replacement)
-            refreshUndoState()
-        }
+        tv.textStorage.endEditing()
+        tv.typingAttributes = iOSWysiwygCodec.bodyAttributes(baseFont: baseFont)
+        onRichMutation?()
     }
 
     func selectAndScroll(to range: NSRange) {
@@ -133,6 +157,7 @@ final class NotepadEditorController: ObservableObject {
     }
 }
 
+/// True single-pane Live WYSIWYG `UITextView` for iPhone!
 struct NotepadTextView: UIViewRepresentable {
     let tabID: UUID
     @Binding var text: String
@@ -157,7 +182,7 @@ struct NotepadTextView: UIViewRepresentable {
         tv.delegate = context.coordinator
         tv.backgroundColor = .systemBackground
         tv.textColor = .label
-        tv.font = font
+        tv.allowsEditingTextAttributes = true
         tv.alwaysBounceVertical = true
         tv.keyboardDismissMode = .interactive
         tv.textContainerInset = UIEdgeInsets(top: 16, left: 16, bottom: 32, right: 16)
@@ -165,29 +190,53 @@ struct NotepadTextView: UIViewRepresentable {
         tv.smartDashesType = .no
         tv.smartInsertDeleteType = .no
         tv.autocapitalizationType = .sentences
-        tv.text = text
+        tv.attributedText = iOSWysiwygCodec.attributedString(fromMarkdown: text, baseFont: font)
+        tv.typingAttributes = iOSWysiwygCodec.bodyAttributes(baseFont: font)
 
         if showKeyboardToolbar {
-            tv.inputAccessoryView = context.coordinator.buildAccessoryToolbar()
+            tv.inputAccessoryView = context.coordinator.accessoryToolbar
         }
 
+        // Tap directly on `☐` or `☑` anywhere in the note to toggle checked/unchecked live!
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleCheckboxTap(_:)))
+        tap.cancelsTouchesInView = false
+        tv.addGestureRecognizer(tap)
+
         controller.textView = tv
+        controller.baseFont = font
+        controller.onRichMutation = { [weak coord = context.coordinator, weak tv] in
+            guard let tv else { return }
+            coord?.syncMarkdownFrom(tv)
+        }
         context.coordinator.lastTabID = tabID
+        context.coordinator.lastFont = font
+        context.coordinator.lastSyncedMarkdown = text
         return tv
     }
 
     func updateUIView(_ tv: UITextView, context: Context) {
         context.coordinator.parent = self
         controller.textView = tv
+        controller.baseFont = font
 
         let switchedTab = context.coordinator.lastTabID != tabID
-        if switchedTab {
-            context.coordinator.lastTabID = tabID
-            tv.undoManager?.removeAllActions()
-        }
+        let fontChanged = context.coordinator.lastFont != font
+        let externalTextChanged = text != context.coordinator.lastSyncedMarkdown
 
-        if tv.font != font {
-            tv.font = font
+        if (switchedTab || fontChanged || externalTextChanged) && tv.markedTextRange == nil {
+            let savedSel = tv.selectedRange
+            context.coordinator.isProgrammaticUpdate = true
+            tv.attributedText = iOSWysiwygCodec.attributedString(fromMarkdown: text, baseFont: font)
+            tv.typingAttributes = iOSWysiwygCodec.bodyAttributes(baseFont: font)
+            let newLen = (tv.text as NSString?)?.length ?? 0
+            tv.selectedRange = NSRange(location: min(savedSel.location, newLen), length: 0)
+            if switchedTab {
+                tv.undoManager?.removeAllActions()
+            }
+            context.coordinator.lastTabID = tabID
+            context.coordinator.lastFont = font
+            context.coordinator.lastSyncedMarkdown = text
+            context.coordinator.isProgrammaticUpdate = false
         }
 
         let spellType: UITextSpellCheckingType = spellCheck ? .yes : .no
@@ -196,15 +245,12 @@ struct NotepadTextView: UIViewRepresentable {
             tv.autocorrectionType = spellCheck ? .default : .no
         }
 
-        // Word wrap ON vs OFF (horizontal scroll container width)
         if wordWrap {
             tv.textContainer.widthTracksTextView = true
             tv.textContainer.size = CGSize(width: tv.bounds.width, height: CGFloat.greatestFiniteMagnitude)
-            tv.isScrollEnabled = true
         } else {
             tv.textContainer.widthTracksTextView = false
             tv.textContainer.size = CGSize(width: CGFloat(100_000), height: CGFloat.greatestFiniteMagnitude)
-            tv.isScrollEnabled = true
         }
 
         let desiredAccessory = showKeyboardToolbar ? context.coordinator.accessoryToolbar : nil
@@ -213,20 +259,6 @@ struct NotepadTextView: UIViewRepresentable {
             tv.reloadInputViews()
         }
 
-        // Sync text only when externally modified (e.g., tab switch, Replace All, import)
-        if tv.text != text && tv.markedTextRange == nil {
-            let savedSel = tv.selectedRange
-            tv.text = text
-            let newLen = (text as NSString).length
-            if switchedTab {
-                tv.selectedRange = NSRange(location: min(savedSel.location, newLen), length: 0)
-            } else {
-                let loc = min(savedSel.location, newLen)
-                tv.selectedRange = NSRange(location: loc, length: 0)
-            }
-        }
-
-        // Apply Find match background highlights cleanly without disturbing IME composition
         if tv.markedTextRange == nil {
             context.coordinator.applyHighlightsIfNeeded(
                 to: tv,
@@ -243,6 +275,9 @@ struct NotepadTextView: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: NotepadTextView
         var lastTabID: UUID?
+        var lastFont: UIFont = UIFont.systemFont(ofSize: 16)
+        var lastSyncedMarkdown: String = ""
+        var isProgrammaticUpdate = false
         private var lastHighlightSignature: Int = 0
         lazy var accessoryToolbar: UIToolbar = buildAccessoryToolbar()
 
@@ -250,26 +285,30 @@ struct NotepadTextView: UIViewRepresentable {
             self.parent = parent
         }
 
-        func textViewDidBeginEditing(_ textView: UITextView) {
-            DispatchQueue.main.async {
-                self.parent.controller.isEditing = true
+        func syncMarkdownFrom(_ tv: UITextView) {
+            guard !isProgrammaticUpdate else { return }
+            let md = iOSWysiwygCodec.markdown(from: tv.attributedText, baseFontSize: parent.font.pointSize)
+            lastSyncedMarkdown = md
+            if parent.text != md {
+                parent.text = md
             }
+            parent.controller.selectedRange = tv.selectedRange
+            parent.controller.refreshUndoState()
+            parent.onSelectionChanged(tv.selectedRange)
+        }
+
+        func textViewDidBeginEditing(_ textView: UITextView) {
+            DispatchQueue.main.async { self.parent.controller.isEditing = true }
         }
 
         func textViewDidEndEditing(_ textView: UITextView) {
-            DispatchQueue.main.async {
-                self.parent.controller.isEditing = false
-            }
+            DispatchQueue.main.async { self.parent.controller.isEditing = false }
         }
 
         func textViewDidChange(_ textView: UITextView) {
-            let updated = textView.text ?? ""
-            if parent.text != updated {
-                parent.text = updated
-            }
-            parent.controller.selectedRange = textView.selectedRange
-            parent.controller.refreshUndoState()
-            parent.onSelectionChanged(textView.selectedRange)
+            guard !isProgrammaticUpdate else { return }
+            handleLiveShortcuts(in: textView)
+            syncMarkdownFrom(textView)
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
@@ -278,31 +317,94 @@ struct NotepadTextView: UIViewRepresentable {
             parent.onSelectionChanged(sel)
         }
 
-        func textView(
-            _ textView: UITextView,
-            shouldChangeTextIn range: NSRange,
-            replacementText text: String
-        ) -> Bool {
-            // Auto-indent on Enter
-            if parent.autoIndent && text == "\n" {
+        @objc func handleCheckboxTap(_ recognizer: UITapGestureRecognizer) {
+            guard let tv = recognizer.view as? UITextView else { return }
+            var location = recognizer.location(in: tv)
+            location.x -= tv.textContainerInset.left
+            location.y -= tv.textContainerInset.top
+            let charIdx = tv.layoutManager.characterIndex(
+                for: location,
+                in: tv.textContainer,
+                fractionOfDistanceBetweenInsertionPoints: nil
+            )
+            let ns = (tv.text ?? "") as NSString
+            guard charIdx < ns.length else { return }
+            let lineRange = ns.lineRange(for: NSRange(location: charIdx, length: 0))
+            let offset = charIdx - lineRange.location
+            let lineStr = ns.substring(with: lineRange)
+            if offset <= 2 && (lineStr.hasPrefix("☐  ") || lineStr.hasPrefix("☑  ")) {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                tv.selectedRange = NSRange(location: lineRange.location, length: 0)
+                parent.controller.toggleChecklistOnCurrentLine()
+            }
+        }
+
+        private func handleLiveShortcuts(in tv: UITextView) {
+            guard tv.markedTextRange == nil else { return }
+            let sel = tv.selectedRange
+            guard sel.length == 0 else { return }
+            let ns = (tv.text ?? "") as NSString
+            let lineRange = ns.lineRange(for: NSRange(location: min(sel.location, ns.length), length: 0))
+            let prefixLen = sel.location - lineRange.location
+            guard prefixLen >= 2 && prefixLen <= 4 else { return }
+            let typed = ns.substring(with: NSRange(location: lineRange.location, length: prefixLen))
+            let trig = NSRange(location: lineRange.location, length: prefixLen)
+
+            switch typed {
+            case "# ":
+                tv.textStorage.replaceCharacters(in: trig, with: "")
+                let attrs = iOSWysiwygCodec.headingAttributes(level: 1, baseFont: parent.font)
+                tv.typingAttributes = attrs
+            case "## ":
+                tv.textStorage.replaceCharacters(in: trig, with: "")
+                tv.typingAttributes = iOSWysiwygCodec.headingAttributes(level: 2, baseFont: parent.font)
+            case "- ":
+                tv.textStorage.replaceCharacters(in: trig, with: NSAttributedString(string: "•  ", attributes: [
+                    .font: iOSWysiwygCodec.font(base: parent.font, bold: true),
+                    .foregroundColor: UIColor.tintColor,
+                    .paragraphStyle: iOSWysiwygCodec.paragraphStyle(),
+                ]))
+                tv.typingAttributes = iOSWysiwygCodec.bodyAttributes(baseFont: parent.font)
+            case "[] ":
+                tv.textStorage.replaceCharacters(in: trig, with: NSAttributedString(string: "☐  ", attributes: [
+                    .font: iOSWysiwygCodec.font(base: parent.font, bold: true, scale: 1.08),
+                    .foregroundColor: UIColor.tintColor,
+                    .paragraphStyle: iOSWysiwygCodec.paragraphStyle(),
+                ]))
+                tv.typingAttributes = iOSWysiwygCodec.bodyAttributes(baseFont: parent.font)
+            default:
+                break
+            }
+        }
+
+        func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            if text == "\n" {
                 let ns = (textView.text ?? "") as NSString
                 let lineRange = ns.lineRange(for: NSRange(location: min(range.location, ns.length), length: 0))
-                let line = ns.substring(with: lineRange)
-                var prefix = ""
-                for ch in line {
-                    if ch == " " || ch == "\t" {
-                        prefix.append(ch)
-                    } else {
-                        break
-                    }
+                let line = ns.substring(with: lineRange).trimmingCharacters(in: .newlines)
+
+                // Exit heading back to Body font on Return
+                if (textView.typingAttributes[iOSWysiwygCodec.headingLevelKey] as? Int) != nil {
+                    let bodyAttrs = iOSWysiwygCodec.bodyAttributes(baseFont: parent.font)
+                    textView.textStorage.replaceCharacters(in: range, with: NSAttributedString(string: "\n", attributes: bodyAttrs))
+                    textView.selectedRange = NSRange(location: range.location + 1, length: 0)
+                    textView.typingAttributes = bodyAttrs
+                    syncMarkdownFrom(textView)
+                    return false
                 }
-                // Continue checklist automatically if current line is a non-empty checklist item!
-                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-                if (trimmed.hasPrefix("- [ ] ") || trimmed.hasPrefix("- [x] ")) && trimmed.count > 6 {
-                    prefix += "- [ ] "
-                }
-                if !prefix.isEmpty {
-                    textView.insertText("\n" + prefix)
+
+                // Continue checklist automatically on Return
+                if (line.hasPrefix("☐  ") || line.hasPrefix("☑  ")) && line.count > 3 {
+                    let nextLine = NSMutableAttributedString(string: "\n", attributes: iOSWysiwygCodec.bodyAttributes(baseFont: parent.font))
+                    nextLine.append(NSAttributedString(string: "☐  ", attributes: [
+                        .font: iOSWysiwygCodec.font(base: parent.font, bold: true, scale: 1.08),
+                        .foregroundColor: UIColor.tintColor,
+                        .paragraphStyle: iOSWysiwygCodec.paragraphStyle(),
+                    ]))
+                    textView.textStorage.replaceCharacters(in: range, with: nextLine)
+                    textView.selectedRange = NSRange(location: range.location + nextLine.length, length: 0)
+                    textView.typingAttributes = iOSWysiwygCodec.bodyAttributes(baseFont: parent.font)
+                    syncMarkdownFrom(textView)
                     return false
                 }
             }
@@ -318,9 +420,7 @@ struct NotepadTextView: UIViewRepresentable {
                 hasher.combine(m.length)
             }
             let sig = hasher.finalize()
-            if sig == lastHighlightSignature && matches.isEmpty {
-                return
-            }
+            if sig == lastHighlightSignature && matches.isEmpty { return }
             lastHighlightSignature = sig
 
             let storage = tv.textStorage
@@ -346,55 +446,15 @@ struct NotepadTextView: UIViewRepresentable {
             bar.barStyle = .default
             bar.isTranslucent = true
 
-            let tagBtn = UIBarButtonItem(
-                image: UIImage(systemName: "tag"),
-                style: .plain,
-                target: self,
-                action: #selector(handleTagPopup)
-            )
-            let boldBtn = UIBarButtonItem(
-                image: UIImage(systemName: "bold"),
-                style: .plain,
-                target: self,
-                action: #selector(handleBold)
-            )
-            let italicBtn = UIBarButtonItem(
-                image: UIImage(systemName: "italic"),
-                style: .plain,
-                target: self,
-                action: #selector(handleItalic)
-            )
-            let headingBtn = UIBarButtonItem(
-                title: "H",
-                style: .plain,
-                target: self,
-                action: #selector(handleHeading)
-            )
-            let checkBtn = UIBarButtonItem(
-                image: UIImage(systemName: "checklist"),
-                style: .plain,
-                target: self,
-                action: #selector(handleChecklist)
-            )
-            let undoBtn = UIBarButtonItem(
-                image: UIImage(systemName: "arrow.uturn.backward"),
-                style: .plain,
-                target: self,
-                action: #selector(handleUndo)
-            )
-            let redoBtn = UIBarButtonItem(
-                image: UIImage(systemName: "arrow.uturn.forward"),
-                style: .plain,
-                target: self,
-                action: #selector(handleRedo)
-            )
+            let tagBtn = UIBarButtonItem(image: UIImage(systemName: "tag"), style: .plain, target: self, action: #selector(handleTagPopup))
+            let boldBtn = UIBarButtonItem(image: UIImage(systemName: "bold"), style: .plain, target: self, action: #selector(handleBold))
+            let italicBtn = UIBarButtonItem(image: UIImage(systemName: "italic"), style: .plain, target: self, action: #selector(handleItalic))
+            let headingBtn = UIBarButtonItem(title: "H", style: .plain, target: self, action: #selector(handleHeading))
+            let checkBtn = UIBarButtonItem(image: UIImage(systemName: "checklist"), style: .plain, target: self, action: #selector(handleChecklist))
+            let undoBtn = UIBarButtonItem(image: UIImage(systemName: "arrow.uturn.backward"), style: .plain, target: self, action: #selector(handleUndo))
+            let redoBtn = UIBarButtonItem(image: UIImage(systemName: "arrow.uturn.forward"), style: .plain, target: self, action: #selector(handleRedo))
             let flex = UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil)
-            let doneBtn = UIBarButtonItem(
-                title: "Done",
-                style: .done,
-                target: self,
-                action: #selector(handleDismiss)
-            )
+            let doneBtn = UIBarButtonItem(title: "Done", style: .done, target: self, action: #selector(handleDismiss))
 
             bar.items = [tagBtn, boldBtn, italicBtn, headingBtn, checkBtn, flex, undoBtn, redoBtn, doneBtn]
             bar.sizeToFit()
@@ -402,8 +462,8 @@ struct NotepadTextView: UIViewRepresentable {
         }
 
         @objc private func handleTagPopup() { parent.onTagPopupTapped() }
-        @objc private func handleBold() { parent.controller.toggleWrapSelection(marker: "**", placeholder: "bold") }
-        @objc private func handleItalic() { parent.controller.toggleWrapSelection(marker: "*", placeholder: "italic") }
+        @objc private func handleBold() { parent.controller.toggleTrait(.traitBold) }
+        @objc private func handleItalic() { parent.controller.toggleTrait(.traitItalic) }
         @objc private func handleHeading() { parent.controller.cycleHeadingOnCurrentLine() }
         @objc private func handleChecklist() { parent.controller.toggleChecklistOnCurrentLine() }
         @objc private func handleUndo() { parent.controller.undo() }

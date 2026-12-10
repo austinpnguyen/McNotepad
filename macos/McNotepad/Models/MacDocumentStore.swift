@@ -143,7 +143,7 @@ final class MacDocumentStore: ObservableObject {
     @Published var tabs: [MacNoteTab] = []
     @Published var activeTabID: UUID?
     @Published var settings: MacAppSettings = MacAppSettings()
-    @Published var isPreviewingMarkdown: Bool = false
+    @Published var externalRevision: Int = 0
     @Published var showFindBar: Bool = false
     @Published var showReplaceRow: Bool = false
     @Published var findQuery: String = ""
@@ -160,7 +160,7 @@ final class MacDocumentStore: ObservableObject {
     @Published var showInsertLinkSheet: Bool = false
     @Published var showTagPopover: Bool = false
 
-    weak var textView: NSTextView?
+    weak var textView: ProNotepadNSTextView?
 
     private var closedTabs: [MacNoteTab] = []
     private var untitledCounter: Int = 1
@@ -224,7 +224,6 @@ final class MacDocumentStore: ObservableObject {
         let tab = MacNoteTab(untitledNumber: untitledCounter)
         tabs.append(tab)
         activeTabID = tab.id
-        isPreviewingMarkdown = false
         scheduleSessionSave()
     }
 
@@ -250,7 +249,6 @@ final class MacDocumentStore: ObservableObject {
         )
         tabs.append(tab)
         activeTabID = tab.id
-        isPreviewingMarkdown = false
         scheduleSessionSave()
         showToast("Created iCloud Drive note")
     }
@@ -270,7 +268,6 @@ final class MacDocumentStore: ObservableObject {
     func openURL(_ url: URL) {
         if let existing = tabs.first(where: { $0.filePath == url.path }) {
             activeTabID = existing.id
-            isPreviewingMarkdown = false
             return
         }
         guard let raw = try? Data(contentsOf: url) else {
@@ -301,7 +298,6 @@ final class MacDocumentStore: ObservableObject {
             tabs.append(tab)
         }
         activeTabID = tab.id
-        isPreviewingMarkdown = false
         addRecentFile(url.path)
         scheduleSessionSave()
     }
@@ -427,70 +423,53 @@ final class MacDocumentStore: ObservableObject {
         scheduleSessionSave()
     }
 
-    func applyRustFormat(_ action: RustFormatAction) {
-        guard let idx = activeTabIndex else { return }
-        let original = tabs[idx].content
-        let sel = textView?.selectedRange() ?? selectedRange
-        guard let (updated, newSel) = RustCore.applyFormat(text: original, selection: sel, action: action) else {
-            return
-        }
-        if updated != original {
-            tabs[idx].content = updated
-            tabs[idx].isDirty = true
-            if let tv = textView {
-                tv.string = updated
-                tv.setSelectedRange(newSel)
-                tv.scrollRangeToVisible(newSel)
-            }
-            selectedRange = newSel
-            scheduleSessionSave()
-            if action == .clearFormatting {
-                showToast("Cleared formatting")
-            }
-        } else if action == .clearFormatting {
-            showToast("No Markdown formatting found to clear")
+    func toggleBold() { textView?.toggleFontTrait(.boldFontMask) }
+    func toggleItalic() { textView?.toggleFontTrait(.italicFontMask) }
+    func toggleUnderline() { textView?.toggleUnderlineStyle() }
+    func toggleInlineCode() { textView?.toggleInlineCodeStyle() }
+    func setHeading(level: Int) { textView?.applyHeading(level: level) }
+    func toggleChecklist() { textView?.toggleChecklistOnSelection() }
+    func toggleBulletList() { textView?.toggleBulletOnSelection() }
+    func toggleQuote() { textView?.toggleQuoteOnSelection() }
+
+    func insertRichLink(label: String, url: String) {
+        textView?.insertRichLink(label: label, urlString: url)
+    }
+
+    func clearFormatting() {
+        if textView?.clearRichFormatting() == true {
+            showToast("Cleared formatting")
+        } else {
+            showToast("Nothing to clear")
         }
     }
 
     func insertTextAtCursor(_ snippet: String) {
-        isPreviewingMarkdown = false
         if let tv = textView {
-            tv.insertText(snippet, replacementRange: tv.selectedRange())
-            updateActiveContent(tv.string)
+            tv.insertMarkdownSnippetAsRichText(snippet)
             selectedRange = tv.selectedRange()
         } else if let idx = activeTabIndex {
             tabs[idx].content += snippet
             tabs[idx].isDirty = true
+            externalRevision += 1
             scheduleSessionSave()
         }
     }
 
     func insertTimestamp() {
-        insertTextAtCursor(currentTimestamp())
-    }
-
-    func toggleCheckboxInPreview(lineIndex: Int) {
-        guard let idx = activeTabIndex else { return }
-        var lines = tabs[idx].content.components(separatedBy: "\n")
-        guard lineIndex >= 0 && lineIndex < lines.count else { return }
-        let line = lines[lineIndex]
-        if line.hasPrefix("- [ ] ") {
-            lines[lineIndex] = "- [x] " + line.dropFirst(6)
-        } else if line.hasPrefix("- [x] ") || line.hasPrefix("- [X] ") {
-            lines[lineIndex] = "- [ ] " + line.dropFirst(6)
-        }
-        updateActiveContent(lines.joined(separator: "\n"))
+        textView?.insertText(currentTimestamp(), replacementRange: textView?.selectedRange() ?? selectedRange)
     }
 
     func recomputeFindMatches() {
-        guard showFindBar, !findQuery.isEmpty, let text = activeTab?.content else {
+        let visibleText = textView?.string ?? activeTab?.content ?? ""
+        guard showFindBar, !findQuery.isEmpty else {
             findMatches = []
             activeMatchIndex = nil
             findError = nil
             return
         }
         let (ranges, err) = RustCore.findAll(
-            in: text,
+            in: visibleText,
             query: findQuery,
             caseSensitive: findCaseSensitive,
             wholeWord: findWholeWord,
@@ -530,19 +509,15 @@ final class MacDocumentStore: ObservableObject {
     }
 
     func replaceCurrentMatch() {
-        guard let idx = activeTabIndex,
+        guard let tv = textView,
+              let storage = tv.textStorage,
               let mIdx = activeMatchIndex,
               mIdx < findMatches.count
         else { return }
         let range = findMatches[mIdx]
-        let mutable = NSMutableString(string: tabs[idx].content)
-        if range.location + range.length <= mutable.length {
-            mutable.replaceCharacters(in: range, with: replaceQuery)
-            let updated = mutable as String
-            updateActiveContent(updated)
-            if let tv = textView {
-                tv.string = updated
-            }
+        if range.location + range.length <= storage.length {
+            storage.replaceCharacters(in: range, with: replaceQuery)
+            tv.onDidMutateRichText?(tv)
             recomputeFindMatches()
             if !findMatches.isEmpty {
                 let next = min(mIdx, findMatches.count - 1)
@@ -553,30 +528,41 @@ final class MacDocumentStore: ObservableObject {
     }
 
     func replaceAllMatches() {
-        guard let idx = activeTabIndex else { return }
-        let (updated, count, err) = RustCore.replaceAll(
-            in: tabs[idx].content,
-            query: findQuery,
-            replacement: replaceQuery,
-            caseSensitive: findCaseSensitive,
-            wholeWord: findWholeWord,
-            useRegex: findUseRegex
-        )
-        if let err {
-            findError = err
-            return
+        guard let tv = textView, let storage = tv.textStorage else { return }
+        recomputeFindMatches()
+        let count = findMatches.count
+        guard count > 0 else { return }
+        storage.beginEditing()
+        for range in findMatches.reversed() {
+            if range.location + range.length <= storage.length {
+                storage.replaceCharacters(in: range, with: replaceQuery)
+            }
         }
-        if count > 0 {
-            updateActiveContent(updated)
-            if let tv = textView { tv.string = updated }
-            recomputeFindMatches()
-            showToast("Replaced \(count) occurrence(s)")
-        }
+        storage.endEditing()
+        tv.onDidMutateRichText?(tv)
+        recomputeFindMatches()
+        showToast("Replaced \(count) occurrence(s)")
     }
 
     func jumpToLine(_ line1Based: Int) {
-        guard let tab = activeTab else { return }
-        let offset = tab.utf16Offset(forLine1Based: line1Based)
+        let visible = textView?.string ?? activeTab?.content ?? ""
+        let ns = visible as NSString
+        var offset = 0
+        if line1Based > 1 {
+            var line = 1
+            var i = 0
+            while i < ns.length {
+                if ns.character(at: i) == 10 {
+                    line += 1
+                    if line == line1Based {
+                        offset = i + 1
+                        break
+                    }
+                }
+                i += 1
+            }
+            if line < line1Based { offset = ns.length }
+        }
         jumpToRange(NSRange(location: offset, length: 0))
     }
 
@@ -670,6 +656,9 @@ final class MacDocumentStore: ObservableObject {
                     tabs[idx].content = decoded.text
                     tabs[idx].encoding = decoded.encoding
                     tabs[idx].lineEnding = decoded.lineEnding
+                    if tabs[idx].id == activeTabID {
+                        externalRevision += 1
+                    }
                     updated += 1
                 }
             } else {
@@ -711,12 +700,12 @@ final class MacDocumentStore: ObservableObject {
                 untitledNumber: 1,
                 content: """
                 # Welcome to McNotepad
-                A fast, native Windows 11-style Notepad for macOS — powered by Rust.
+                A fast, native macOS & iPhone notepad with live WYSIWYG editing and iCloud Drive sync.
 
-                - [ ] Press ⌘T for a new tab, ⌘F to Find & Replace
-                - [ ] Use Style, Bold (⌘B), Italic (⌘I), or Tags for quick Markdown
-                - [ ] Click Preview (⇧⌘M) to check off tasks interactively
-                - [ ] Notes in iCloud Drive/McNotepad sync automatically with your iPhone
+                - [ ] Click this checkbox right inside the note to check it off
+                - [ ] Try **Bold (⌘B)**, *Italic (⌘I)*, or type `# ` to create a heading
+                - [ ] Press ⌘T for a new tab or ⌘F to Find & Replace
+                - [ ] Click `Ln, Col` in the bottom bar to jump to any line
                 """
             )
             tabs.append(welcome)
