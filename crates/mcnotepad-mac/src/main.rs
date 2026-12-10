@@ -33,7 +33,10 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title("Untitled - McNotepad")
             .with_inner_size(settings.window_size)
-            .with_min_inner_size([520.0, 340.0])
+            .with_min_inner_size([600.0, 380.0])
+            .with_fullsize_content_view(true)
+            .with_titlebar_shown(false)
+            .with_title_shown(false)
             .with_icon(Arc::new(icon)),
         ..Default::default()
     };

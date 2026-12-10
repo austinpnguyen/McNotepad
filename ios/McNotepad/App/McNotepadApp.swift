@@ -15,6 +15,8 @@ struct McNotepadApp: App {
         .onChange(of: scenePhase) { _, phase in
             if phase == .inactive || phase == .background {
                 store.saveNow()
+            } else if phase == .active {
+                store.syncFromCloud()
             }
         }
     }

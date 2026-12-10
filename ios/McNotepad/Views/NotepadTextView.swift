@@ -28,6 +28,67 @@ final class NotepadEditorController: ObservableObject {
         refreshUndoState()
     }
 
+    func toggleWrapSelection(marker: String, placeholder: String) {
+        guard let tv = textView else { return }
+        let ns = (tv.text ?? "") as NSString
+        let sel = tv.selectedRange
+        let selected = sel.length > 0 ? ns.substring(with: sel) : ""
+
+        if sel.length == 0 {
+            let wrapped = "\(marker)\(placeholder)\(marker)"
+            tv.insertText(wrapped)
+            let start = sel.location + (marker as NSString).length
+            tv.selectedRange = NSRange(location: start, length: (placeholder as NSString).length)
+        } else if selected.hasPrefix(marker) && selected.hasSuffix(marker) && selected.count >= marker.count * 2 {
+            let inner = String(selected.dropFirst(marker.count).dropLast(marker.count))
+            if let startPos = tv.position(from: tv.beginningOfDocument, offset: sel.location),
+               let endPos = tv.position(from: startPos, offset: sel.length),
+               let textRange = tv.textRange(from: startPos, to: endPos)
+            {
+                tv.replace(textRange, withText: inner)
+                tv.selectedRange = NSRange(location: sel.location, length: (inner as NSString).length)
+            }
+        } else {
+            let wrapped = "\(marker)\(selected)\(marker)"
+            if let startPos = tv.position(from: tv.beginningOfDocument, offset: sel.location),
+               let endPos = tv.position(from: startPos, offset: sel.length),
+               let textRange = tv.textRange(from: startPos, to: endPos)
+            {
+                tv.replace(textRange, withText: wrapped)
+                let start = sel.location + (marker as NSString).length
+                tv.selectedRange = NSRange(location: start, length: (selected as NSString).length)
+            }
+        }
+        refreshUndoState()
+    }
+
+    func cycleHeadingOnCurrentLine() {
+        guard let tv = textView else { return }
+        let ns = (tv.text ?? "") as NSString
+        let sel = tv.selectedRange
+        let lineRange = ns.lineRange(for: NSRange(location: min(sel.location, ns.length), length: 0))
+        let lineText = ns.substring(with: lineRange)
+
+        let replacement: String
+        if lineText.hasPrefix("### ") {
+            replacement = String(lineText.dropFirst(4))
+        } else if lineText.hasPrefix("## ") {
+            replacement = "### " + lineText.dropFirst(3)
+        } else if lineText.hasPrefix("# ") {
+            replacement = "## " + lineText.dropFirst(2)
+        } else {
+            replacement = "# " + lineText
+        }
+
+        if let startPos = tv.position(from: tv.beginningOfDocument, offset: lineRange.location),
+           let endPos = tv.position(from: startPos, offset: lineRange.length),
+           let textRange = tv.textRange(from: startPos, to: endPos)
+        {
+            tv.replace(textRange, withText: replacement)
+            refreshUndoState()
+        }
+    }
+
     func toggleChecklistOnCurrentLine() {
         guard let tv = textView else { return }
         let ns = (tv.text ?? "") as NSString
@@ -265,10 +326,28 @@ struct NotepadTextView: UIViewRepresentable {
         }
 
         func buildAccessoryToolbar() -> UIToolbar {
-            let bar = UIToolbar(frame: CGRect(x: 0, y: 0, width: UIScreen.main.bounds.width, height: 40))
+            let bar = UIToolbar(frame: CGRect(x: 0, y: 0, width: UIScreen.main.bounds.width, height: 42))
             bar.barStyle = .default
             bar.isTranslucent = true
 
+            let boldBtn = UIBarButtonItem(
+                image: UIImage(systemName: "bold"),
+                style: .plain,
+                target: self,
+                action: #selector(handleBold)
+            )
+            let italicBtn = UIBarButtonItem(
+                image: UIImage(systemName: "italic"),
+                style: .plain,
+                target: self,
+                action: #selector(handleItalic)
+            )
+            let headingBtn = UIBarButtonItem(
+                title: "H",
+                style: .plain,
+                target: self,
+                action: #selector(handleHeading)
+            )
             let checkBtn = UIBarButtonItem(
                 image: UIImage(systemName: "checklist"),
                 style: .plain,
@@ -280,12 +359,6 @@ struct NotepadTextView: UIViewRepresentable {
                 style: .plain,
                 target: self,
                 action: #selector(handleBullet)
-            )
-            let tabBtn = UIBarButtonItem(
-                image: UIImage(systemName: "increase.indent"),
-                style: .plain,
-                target: self,
-                action: #selector(handleTab)
             )
             let timeBtn = UIBarButtonItem(
                 image: UIImage(systemName: "clock"),
@@ -319,14 +392,16 @@ struct NotepadTextView: UIViewRepresentable {
                 action: #selector(handleDismiss)
             )
 
-            bar.items = [checkBtn, bulletBtn, tabBtn, timeBtn, flex, undoBtn, redoBtn, findBtn, doneBtn]
+            bar.items = [boldBtn, italicBtn, headingBtn, checkBtn, bulletBtn, timeBtn, flex, undoBtn, redoBtn, findBtn, doneBtn]
             bar.sizeToFit()
             return bar
         }
 
+        @objc private func handleBold() { parent.controller.toggleWrapSelection(marker: "**", placeholder: "bold") }
+        @objc private func handleItalic() { parent.controller.toggleWrapSelection(marker: "*", placeholder: "italic") }
+        @objc private func handleHeading() { parent.controller.cycleHeadingOnCurrentLine() }
         @objc private func handleChecklist() { parent.controller.toggleChecklistOnCurrentLine() }
         @objc private func handleBullet() { parent.controller.insertText("- ") }
-        @objc private func handleTab() { parent.controller.insertText("    ") }
         @objc private func handleTimestamp() { parent.controller.insertText(NoteTab.currentTimestampString()) }
         @objc private func handleUndo() { parent.controller.undo() }
         @objc private func handleRedo() { parent.controller.redo() }

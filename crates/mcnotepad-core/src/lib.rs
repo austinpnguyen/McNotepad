@@ -1,13 +1,20 @@
 pub mod buffer;
+pub mod cloud_sync;
 pub mod document;
 pub mod encoding;
+pub mod formatting;
 pub mod search;
 pub mod session;
 pub mod settings;
 
 pub use buffer::{CursorPosition, Selection, TextBuffer};
+pub use cloud_sync::{
+    CloudSyncChange, ICLOUD_FOLDER_NAME, allocate_note_path, file_mtime_ms, icloud_drive_root,
+    icloud_notes_dir, is_in_sync_dir, poll_changed_files, write_synced_note,
+};
 pub use document::{Document, current_timestamp_string};
 pub use encoding::{DecodedText, LineEnding, TextEncoding, decode_bytes, encode_text};
+pub use formatting::{FormatAction, apply_format};
 pub use search::{MatchSpan, SearchOptions, SearchResult, find_all, next_match_index, prev_match_index, replace_all};
 pub use session::{SavedTab, SessionState};
 pub use settings::{AppSettings, FontStyle, OpenFileBehavior, StartupBehavior, ThemeMode};
@@ -88,5 +95,54 @@ mod tests {
         assert!(doc.is_dirty());
         assert!(doc.buffer.to_string_full().starts_with(".LOG\nFirst entry\n"));
         assert!(doc.buffer.len_lines() >= 3);
+    }
+
+    #[test]
+    fn markdown_formatting_bold_heading_and_checklist() {
+        let mut buf = TextBuffer::from_str("Hello world");
+        buf.set_selection(0, 5);
+        apply_format(&mut buf, FormatAction::Bold);
+        assert_eq!(buf.to_string_full(), "**Hello** world");
+        // Toggling again unwraps cleanly
+        apply_format(&mut buf, FormatAction::Bold);
+        assert_eq!(buf.to_string_full(), "Hello world");
+
+        apply_format(&mut buf, FormatAction::Heading(1));
+        assert_eq!(buf.to_string_full(), "# Hello world");
+        apply_format(&mut buf, FormatAction::ClearFormatting);
+        assert_eq!(buf.to_string_full(), "Hello world");
+
+        apply_format(&mut buf, FormatAction::Checklist);
+        assert_eq!(buf.to_string_full(), "- [ ] Hello world");
+        apply_format(&mut buf, FormatAction::Checklist);
+        assert_eq!(buf.to_string_full(), "- [x] Hello world");
+    }
+
+    #[test]
+    fn cloud_sync_poll_and_write_roundtrip() {
+        let dir = std::env::temp_dir().join("mcnotepad_cloud_sync_test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let path = allocate_note_path(&dir, "My / Test: Note");
+        assert!(path.file_name().unwrap().to_str().unwrap().ends_with(".txt"));
+
+        let mut known = std::collections::HashMap::new();
+        let mtime = write_synced_note(&path, "Sync test!", TextEncoding::Utf8, LineEnding::Lf).unwrap();
+        known.insert(path.clone(), mtime);
+
+        // Unchanged file yields 0 changes
+        let (changes, removed) = poll_changed_files(&dir, &mut known);
+        assert!(changes.is_empty());
+        assert!(removed.is_empty());
+
+        // Remote new file is detected
+        let remote = dir.join("FromPhone.txt");
+        std::fs::write(&remote, "Hello from iPhone").unwrap();
+        let (changes2, _) = poll_changed_files(&dir, &mut known);
+        assert_eq!(changes2.len(), 1);
+        assert_eq!(changes2[0].content, "Hello from iPhone");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -9,7 +9,10 @@ Fast, lightweight, open-source **Windows 11 Notepad** for **macOS** (written in 
 ### macOS App (`crates/mcnotepad-mac`, Rust + wgpu/Metal)
 Built in pure Rust with a **Ropey** rope buffer and **viewport-virtualized GPU rendering** for instant startup, minimal RAM, and 120 FPS scrolling even on multi-megabyte files.
 
-- **Multi-Tab Interface**: Windows 11 rounded tabs, `+` new tab, `×` / middle-click close, unsaved indicator dot, `⌘⇧T` reopen recently closed tab, `⌘1`–`⌘9` and `⌃Tab` tab switching.
+- **Multi-Tab Interface**: Unified macOS titlebar + Windows 11 rounded tabs, `+` new tab, `×` / middle-click close, unsaved indicator dot, `⌘⇧T` reopen recently closed tab, `⌘1`–`⌘9` and `⌃Tab` tab switching.
+- **Native macOS Typography**: Loads Apple **SF Pro** for UI chrome and **SF Mono** (+ true Bold/Italic variants, Menlo, New York, or any installed system font) for the editor.
+- **Windows 11 Formatting Toolbar & Live Markdown Styling**: `H1/H2/H3`, **Bold (`⌘B`)**, *Italic (`⌘I`)*, Inline Code, Bulleted & Numbered lists, Checklists (`- [ ]` / `- [x]`), Links (`⌘K`), Clear Formatting — right on the menu bar alongside quick Wrap / Theme / Formatting toggles.
+- **Two-Way iCloud Drive Sync (Mac ↔ iPhone)**: Automatically syncs plain `.txt` / `.md` notes inside `iCloud Drive/McNotepad/` with live background polling and atomic writes.
 - **Session Restore**: Automatically persists open tabs, unsaved scratch buffers, cursor positions, and scroll offsets across launches (configurable in Settings).
 - **Full Windows 11 Menus & Shortcuts**:
   - **File**: New Tab (`⌘T`), New Window (`⇧⌘N`), Open (`⌘O`), Recent Files, Save (`⌘S`), Save As (`⇧⌘S`), Save All (`⌥⌘S`), Print (`⌘P`), Close Tab (`⌘W`), Close Window (`⇧⌘W`), Drag & Drop files, classic `.LOG` auto-timestamp.
@@ -25,7 +28,8 @@ Designed as a fast, zero-friction replacement for Apple Notes with **tabs perman
 
 - **Left-Side Tab Rail**: Switch notes in a single tap with three modes — **Compact Rail**, **Expanded List** (with search & previews), and **Focus Mode** (full-screen writing with edge swipe to reveal tabs).
 - **One-Handed Thumb Ergonomics**: Prominent `+ New` button, Trash switcher, and Settings gear anchored at the bottom-left for effortless reach on large iPhones.
-- **Native 120Hz `UITextView` Editor**: Instant auto-save, native Vietnamese Telex/VNI keyboard, custom keyboard toolbar (Checklist `- [ ]`, Bullet `- `, Indent, Timestamp `F5`, Undo, Redo, Find), auto-continue checklists on Return.
+- **Native 120Hz `UITextView` Editor**: Instant auto-save, native Vietnamese Telex/VNI keyboard, custom keyboard formatting toolbar (**Bold**, *Italic*, Heading `H`, Checklist `- [ ]`, Bullet `- `, Timestamp `F5`, Undo, Redo, Find), auto-continue checklists on Return.
+- **Two-Way iCloud Drive Sync**: Tap **Settings → iCloud Drive Sync → Connect iCloud Drive/McNotepad** once to sync notes seamlessly with macOS McNotepad (works on both free and paid Apple Developer accounts via security-scoped folder bookmarks and `NSFileCoordinator`).
 - **Windows 11 Notepad Toolkit on Mobile**: Floating Find & Replace (`Aa`, `W`, `.*`) with live highlights, Go To Line, Zoom, Word Wrap toggle, clickable Status Bar (`Ln/Col`, chars/words, `LF`/`CRLF`, `UTF-8`/`UTF-16`), Pin Tabs, Rename, Duplicate, Recently Deleted (Trash), Import/Export `.txt`/`.md` via iOS Files & Share Sheet, and AirPrint.
 
 ---

@@ -48,10 +48,10 @@ pub struct EditorOutput {
     pub copied_text: Option<String>,
 }
 
-const PAD_LEFT: f32 = 14.0;
-const PAD_RIGHT: f32 = 14.0;
-const PAD_TOP: f32 = 10.0;
-const PAD_BOTTOM: f32 = 28.0;
+const PAD_LEFT: f32 = 22.0;
+const PAD_RIGHT: f32 = 22.0;
+const PAD_TOP: f32 = 16.0;
+const PAD_BOTTOM: f32 = 32.0;
 
 pub fn show_editor(
     ui: &mut egui::Ui,
@@ -60,6 +60,7 @@ pub fn show_editor(
     palette: &Palette,
     font_size: f32,
     word_wrap: bool,
+    formatting_enabled: bool,
     tab_width: usize,
     auto_indent: bool,
     matches: &[MatchSpan],
@@ -73,7 +74,7 @@ pub fn show_editor(
     };
 
     let font_id = FontId::new(font_size, FontManager::editor_font_family());
-    let line_height = (font_size * 1.42).max(16.0);
+    let line_height = (font_size * 1.55).max(18.0);
     let viewport_size = ui.available_size();
     let wrap_width = (viewport_size.x - PAD_LEFT - PAD_RIGHT - 16.0).max(80.0);
 
@@ -415,14 +416,18 @@ pub fn show_editor(
                 preedit_local_range = Some((local_caret, local_caret + preedit.chars().count()));
             }
 
-            let mut job = LayoutJob::single_section(
-                line_text,
-                egui::TextFormat {
-                    font_id: font_id.clone(),
-                    color: palette.text_primary,
-                    ..Default::default()
-                },
-            );
+            let mut job = if formatting_enabled {
+                build_markdown_layout_job(&line_text, font_size, palette)
+            } else {
+                LayoutJob::single_section(
+                    line_text,
+                    egui::TextFormat {
+                        font_id: font_id.clone(),
+                        color: palette.text_primary,
+                        ..Default::default()
+                    },
+                )
+            };
             job.wrap.max_width = if word_wrap { wrap_width } else { f32::INFINITY };
 
             let galley = ui.fonts_mut(|f| f.layout_job(job));
@@ -813,4 +818,156 @@ fn char_to_byte_idx(s: &str, char_idx: usize) -> usize {
         .nth(char_idx)
         .map(|(b, _)| b)
         .unwrap_or(s.len())
+}
+
+/// Builds a styled `LayoutJob` for a single line while preserving exact 1-to-1 character positions.
+/// Renders `#` headings, `**bold**`, `*italic*`, `` `code` ``, and `- [x]` completed checklist items.
+fn build_markdown_layout_job(line: &str, font_size: f32, palette: &Palette) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    let normal_fmt = egui::TextFormat {
+        font_id: FontId::new(font_size, FontManager::editor_font_family()),
+        color: palette.text_primary,
+        ..Default::default()
+    };
+
+    if line.is_empty() {
+        return job;
+    }
+
+    // Headings (`# `, `## `, `### `)
+    let hashes = line.bytes().take_while(|&b| b == b'#').count();
+    if (1..=3).contains(&hashes) && line.as_bytes().get(hashes) == Some(&b' ') {
+        let marker_fmt = egui::TextFormat {
+            font_id: FontId::new(font_size, FontManager::editor_bold_font_family()),
+            color: palette.text_muted,
+            ..Default::default()
+        };
+        let heading_fmt = egui::TextFormat {
+            font_id: FontId::new(font_size, FontManager::editor_bold_font_family()),
+            color: palette.accent,
+            ..Default::default()
+        };
+        job.append(&line[..hashes + 1], 0.0, marker_fmt);
+        job.append(&line[hashes + 1..], 0.0, heading_fmt);
+        return job;
+    }
+
+    // Completed checklist item (`- [x] ` or `- [X] `)
+    if line.starts_with("- [x] ") || line.starts_with("- [X] ") {
+        let check_fmt = egui::TextFormat {
+            font_id: FontId::new(font_size, FontManager::editor_bold_font_family()),
+            color: palette.accent,
+            ..Default::default()
+        };
+        let done_fmt = egui::TextFormat {
+            font_id: FontId::new(font_size, FontManager::editor_font_family()),
+            color: palette.text_muted,
+            strikethrough: Stroke::new(1.0, palette.text_muted),
+            ..Default::default()
+        };
+        job.append(&line[..6], 0.0, check_fmt);
+        job.append(&line[6..], 0.0, done_fmt);
+        return job;
+    }
+
+    // Open checklist item (`- [ ] `)
+    let mut i = 0usize;
+    if line.starts_with("- [ ] ") {
+        let box_fmt = egui::TextFormat {
+            font_id: FontId::new(font_size, FontManager::editor_bold_font_family()),
+            color: palette.accent,
+            ..Default::default()
+        };
+        job.append(&line[..6], 0.0, box_fmt);
+        i = 6;
+    }
+
+    let bytes = line.as_bytes();
+    let bold_fmt = egui::TextFormat {
+        font_id: FontId::new(font_size, FontManager::editor_bold_font_family()),
+        color: palette.text_primary,
+        ..Default::default()
+    };
+    let italic_fmt = egui::TextFormat {
+        font_id: FontId::new(font_size, FontManager::editor_italic_font_family()),
+        color: palette.text_secondary,
+        ..Default::default()
+    };
+    let code_fmt = egui::TextFormat {
+        font_id: FontId::new(font_size, FontManager::editor_font_family()),
+        color: palette.accent,
+        background: if palette.is_dark {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 18)
+        } else {
+            Color32::from_rgba_unmultiplied(0, 0, 0, 14)
+        },
+        ..Default::default()
+    };
+    let syntax_fmt = egui::TextFormat {
+        font_id: FontId::new(font_size, FontManager::editor_font_family()),
+        color: palette.text_muted,
+        ..Default::default()
+    };
+
+    let mut plain_start = i;
+    while i < bytes.len() {
+        // Bold `**...**`
+        if i + 1 < bytes.len() && bytes[i] == b'*' && bytes[i + 1] == b'*' {
+            if let Some(rel_end) = line[i + 2..].find("**") {
+                let end = i + 2 + rel_end;
+                if end > i + 2 {
+                    if plain_start < i {
+                        job.append(&line[plain_start..i], 0.0, normal_fmt.clone());
+                    }
+                    job.append("**", 0.0, syntax_fmt.clone());
+                    job.append(&line[i + 2..end], 0.0, bold_fmt.clone());
+                    job.append("**", 0.0, syntax_fmt.clone());
+                    i = end + 2;
+                    plain_start = i;
+                    continue;
+                }
+            }
+        }
+        // Inline code `` `...` ``
+        if bytes[i] == b'`' {
+            if let Some(rel_end) = line[i + 1..].find('`') {
+                let end = i + 1 + rel_end;
+                if end > i + 1 {
+                    if plain_start < i {
+                        job.append(&line[plain_start..i], 0.0, normal_fmt.clone());
+                    }
+                    job.append(&line[i..=end], 0.0, code_fmt.clone());
+                    i = end + 1;
+                    plain_start = i;
+                    continue;
+                }
+            }
+        }
+        // Italic `*...*`
+        if bytes[i] == b'*' {
+            if let Some(rel_end) = line[i + 1..].find('*') {
+                let end = i + 1 + rel_end;
+                if end > i + 1 && bytes[i + 1] != b' ' {
+                    if plain_start < i {
+                        job.append(&line[plain_start..i], 0.0, normal_fmt.clone());
+                    }
+                    job.append("*", 0.0, syntax_fmt.clone());
+                    job.append(&line[i + 1..end], 0.0, italic_fmt.clone());
+                    job.append("*", 0.0, syntax_fmt.clone());
+                    i = end + 1;
+                    plain_start = i;
+                    continue;
+                }
+            }
+        }
+        // Advance to next UTF-8 char boundary
+        let ch_len = line[i..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
+        i += ch_len;
+    }
+
+    if plain_start < line.len() {
+        job.append(&line[plain_start..], 0.0, normal_fmt);
+    }
+
+    job
 }

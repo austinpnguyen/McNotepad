@@ -39,52 +39,52 @@ impl Palette {
     pub fn dark() -> Self {
         Self {
             is_dark: true,
-            tab_strip_bg: Color32::from_rgb(32, 32, 32),
+            tab_strip_bg: Color32::from_rgb(28, 28, 30),
             tab_inactive_bg: Color32::TRANSPARENT,
-            tab_hover_bg: Color32::from_rgb(45, 45, 45),
-            tab_active_bg: Color32::from_rgb(44, 44, 44),
-            menu_bar_bg: Color32::from_rgb(44, 44, 44),
-            editor_bg: Color32::from_rgb(39, 39, 39),
-            status_bar_bg: Color32::from_rgb(44, 44, 44),
-            panel_bg: Color32::from_rgb(45, 45, 45),
-            card_bg: Color32::from_rgb(50, 50, 50),
-            border: Color32::from_rgb(66, 66, 66),
-            subtle_border: Color32::from_rgb(54, 54, 54),
-            text_primary: Color32::from_rgb(243, 243, 243),
-            text_secondary: Color32::from_rgb(198, 198, 198),
-            text_muted: Color32::from_rgb(150, 150, 150),
-            accent: Color32::from_rgb(96, 205, 255),
-            selection_bg: Color32::from_rgba_unmultiplied(38, 118, 200, 128),
-            caret: Color32::from_rgb(245, 245, 245),
-            find_match_bg: Color32::from_rgba_unmultiplied(212, 160, 23, 95),
-            find_active_bg: Color32::from_rgba_unmultiplied(245, 130, 32, 175),
-            dirty_dot: Color32::from_rgb(96, 205, 255),
+            tab_hover_bg: Color32::from_rgb(44, 44, 48),
+            tab_active_bg: Color32::from_rgb(40, 40, 44),
+            menu_bar_bg: Color32::from_rgb(40, 40, 44),
+            editor_bg: Color32::from_rgb(30, 30, 32),
+            status_bar_bg: Color32::from_rgb(36, 36, 39),
+            panel_bg: Color32::from_rgb(42, 42, 46),
+            card_bg: Color32::from_rgb(44, 44, 48),
+            border: Color32::from_rgb(64, 64, 70),
+            subtle_border: Color32::from_rgb(50, 50, 56),
+            text_primary: Color32::from_rgb(242, 242, 245),
+            text_secondary: Color32::from_rgb(192, 192, 200),
+            text_muted: Color32::from_rgb(138, 138, 148),
+            accent: Color32::from_rgb(82, 190, 255),
+            selection_bg: Color32::from_rgba_unmultiplied(40, 128, 220, 118),
+            caret: Color32::from_rgb(82, 190, 255),
+            find_match_bg: Color32::from_rgba_unmultiplied(230, 178, 35, 92),
+            find_active_bg: Color32::from_rgba_unmultiplied(255, 138, 38, 185),
+            dirty_dot: Color32::from_rgb(82, 190, 255),
         }
     }
 
     pub fn light() -> Self {
         Self {
             is_dark: false,
-            tab_strip_bg: Color32::from_rgb(232, 236, 241),
+            tab_strip_bg: Color32::from_rgb(236, 238, 242),
             tab_inactive_bg: Color32::TRANSPARENT,
-            tab_hover_bg: Color32::from_rgb(240, 243, 247),
-            tab_active_bg: Color32::from_rgb(249, 249, 249),
-            menu_bar_bg: Color32::from_rgb(249, 249, 249),
+            tab_hover_bg: Color32::from_rgb(243, 245, 248),
+            tab_active_bg: Color32::from_rgb(252, 252, 253),
+            menu_bar_bg: Color32::from_rgb(252, 252, 253),
             editor_bg: Color32::from_rgb(255, 255, 255),
-            status_bar_bg: Color32::from_rgb(243, 243, 243),
-            panel_bg: Color32::from_rgb(252, 252, 252),
+            status_bar_bg: Color32::from_rgb(246, 247, 249),
+            panel_bg: Color32::from_rgb(253, 253, 254),
             card_bg: Color32::from_rgb(255, 255, 255),
-            border: Color32::from_rgb(218, 222, 228),
-            subtle_border: Color32::from_rgb(232, 234, 238),
-            text_primary: Color32::from_rgb(26, 26, 26),
-            text_secondary: Color32::from_rgb(76, 76, 76),
-            text_muted: Color32::from_rgb(112, 112, 112),
-            accent: Color32::from_rgb(0, 103, 192),
-            selection_bg: Color32::from_rgba_unmultiplied(0, 120, 215, 76),
-            caret: Color32::from_rgb(20, 20, 20),
-            find_match_bg: Color32::from_rgba_unmultiplied(255, 230, 90, 150),
-            find_active_bg: Color32::from_rgba_unmultiplied(255, 150, 50, 195),
-            dirty_dot: Color32::from_rgb(0, 103, 192),
+            border: Color32::from_rgb(220, 223, 229),
+            subtle_border: Color32::from_rgb(234, 236, 240),
+            text_primary: Color32::from_rgb(24, 25, 28),
+            text_secondary: Color32::from_rgb(82, 86, 94),
+            text_muted: Color32::from_rgb(126, 131, 140),
+            accent: Color32::from_rgb(0, 108, 209),
+            selection_bg: Color32::from_rgba_unmultiplied(0, 118, 228, 66),
+            caret: Color32::from_rgb(0, 108, 209),
+            find_match_bg: Color32::from_rgba_unmultiplied(255, 228, 86, 165),
+            find_active_bg: Color32::from_rgba_unmultiplied(255, 152, 46, 205),
+            dirty_dot: Color32::from_rgb(0, 108, 209),
         }
     }
 
@@ -98,28 +98,49 @@ impl Palette {
         visuals.panel_fill = self.editor_bg;
         visuals.window_fill = self.panel_bg;
         visuals.window_stroke = Stroke::new(1.0, self.border);
-        visuals.window_corner_radius = CornerRadius::same(8);
-        visuals.menu_corner_radius = CornerRadius::same(8);
+        visuals.window_corner_radius = CornerRadius::same(10);
+        visuals.menu_corner_radius = CornerRadius::same(10);
+        visuals.popup_shadow = egui::Shadow {
+            offset: [0, 6],
+            blur: 18,
+            spread: 0,
+            color: Color32::from_black_alpha(if self.is_dark { 120 } else { 32 }),
+        };
         visuals.override_text_color = Some(self.text_primary);
         visuals.selection.bg_fill = self.selection_bg;
         visuals.selection.stroke = Stroke::new(1.0, self.accent);
+
+        // Flat, modern borderless Fluent/macOS button styling by default
         visuals.widgets.noninteractive.bg_fill = self.panel_bg;
         visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, self.subtle_border);
         visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, self.text_primary);
+
         visuals.widgets.inactive.bg_fill = if self.is_dark {
-            Color32::from_rgb(56, 56, 56)
+            Color32::from_rgb(52, 52, 58)
         } else {
-            Color32::from_rgb(245, 245, 245)
+            Color32::from_rgb(241, 243, 246)
         };
         visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
-        visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, self.border);
-        visuals.widgets.inactive.corner_radius = CornerRadius::same(5);
+        visuals.widgets.inactive.bg_stroke = Stroke::NONE;
+        visuals.widgets.inactive.corner_radius = CornerRadius::same(6);
+        visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, self.text_primary);
+
         visuals.widgets.hovered.bg_fill = self.tab_hover_bg;
         visuals.widgets.hovered.weak_bg_fill = self.tab_hover_bg;
-        visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, self.accent);
-        visuals.widgets.hovered.corner_radius = CornerRadius::same(5);
-        visuals.widgets.active.bg_fill = self.accent.linear_multiply(0.25);
-        visuals.widgets.active.corner_radius = CornerRadius::same(5);
+        visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, self.subtle_border);
+        visuals.widgets.hovered.corner_radius = CornerRadius::same(6);
+        visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, self.text_primary);
+
+        visuals.widgets.active.bg_fill = self.accent.linear_multiply(0.20);
+        visuals.widgets.active.weak_bg_fill = self.accent.linear_multiply(0.20);
+        visuals.widgets.active.bg_stroke = Stroke::new(1.0, self.accent.linear_multiply(0.5));
+        visuals.widgets.active.corner_radius = CornerRadius::same(6);
+
+        visuals.widgets.open.bg_fill = self.tab_hover_bg;
+        visuals.widgets.open.weak_bg_fill = self.tab_hover_bg;
+        visuals.widgets.open.bg_stroke = Stroke::NONE;
+        visuals.widgets.open.corner_radius = CornerRadius::same(6);
+
         visuals.extreme_bg_color = self.editor_bg;
 
         ctx.set_visuals(visuals);

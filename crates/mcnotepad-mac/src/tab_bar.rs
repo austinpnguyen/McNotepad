@@ -1,5 +1,5 @@
 use crate::theme::Palette;
-use eframe::egui::{self, Align, CornerRadius, FontId, Layout, Pos2, Rect, Sense, Stroke, Vec2};
+use eframe::egui::{self, Align, CornerRadius, FontId, Layout, Pos2, Rect, Sense, Stroke, Vec2, ViewportCommand};
 use mcnotepad_core::Document;
 
 pub enum TabBarAction {
@@ -19,37 +19,39 @@ pub fn show_tab_bar(
 ) -> TabBarAction {
     let mut action = TabBarAction::None;
 
+    // Unified macOS titlebar + Windows 11 tab strip:
+    // Leave 78px on the left for native macOS traffic lights (close / minimize / zoom).
     let frame = egui::Frame::NONE
         .fill(palette.tab_strip_bg)
         .inner_margin(egui::Margin {
-            left: 8,
-            right: 8,
-            top: 6,
+            left: 78,
+            right: 10,
+            top: 7,
             bottom: 0,
         });
 
-    frame.show(ui, |ui| {
-        ui.set_min_height(32.0);
+    let inner = frame.show(ui, |ui| {
+        ui.set_min_height(33.0);
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(3.0, 0.0);
+            ui.spacing_mut().item_spacing = Vec2::new(4.0, 0.0);
 
-            let right_controls_width = 40.0;
-            let plus_btn_width = 30.0;
-            let avail = (ui.available_width() - right_controls_width - plus_btn_width).max(120.0);
+            let right_controls_width = 42.0;
+            let plus_btn_width = 34.0;
+            let avail = (ui.available_width() - right_controls_width - plus_btn_width).max(160.0);
             let count = docs.len().max(1) as f32;
-            let tab_width = (avail / count).clamp(96.0, 210.0);
+            let tab_width = (avail / count).clamp(135.0, 230.0);
+            let strip_width = (tab_width * count + (count - 1.0) * 4.0).min(avail);
 
             egui::ScrollArea::horizontal()
                 .id_salt("tab_bar_scroll")
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-                .max_width(avail)
+                .max_width(strip_width)
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing = Vec2::new(3.0, 0.0);
+                        ui.spacing_mut().item_spacing = Vec2::new(4.0, 0.0);
                         for (idx, doc) in docs.iter().enumerate() {
                             let is_active = idx == active_index && !settings_open;
-                            let tab_action = draw_single_tab(ui, doc, tab_width, is_active, palette);
-                            match tab_action {
+                            match draw_single_tab(ui, doc, tab_width, is_active, palette) {
                                 SingleTabClick::Select => action = TabBarAction::Select(idx),
                                 SingleTabClick::Close => action = TabBarAction::Close(idx),
                                 SingleTabClick::None => {}
@@ -58,36 +60,46 @@ pub fn show_tab_bar(
                     });
                 });
 
-            // `+` New Tab button right next to the tab strip
-            let plus_rect = ui.allocate_exact_size(Vec2::new(28.0, 28.0), Sense::click());
-            let plus_resp = plus_rect.1;
-            let hovered = plus_resp.hovered();
-            if hovered {
+            // Crisp `+` New Tab button
+            let (plus_rect, plus_resp) =
+                ui.allocate_exact_size(Vec2::new(28.0, 28.0), Sense::click());
+            if plus_resp.hovered() {
                 ui.painter().rect_filled(
-                    plus_rect.0.shrink(2.0),
-                    CornerRadius::same(6),
+                    plus_rect.shrink(1.0),
+                    CornerRadius::same(7),
                     palette.tab_hover_bg,
                 );
             }
             ui.painter().text(
-                plus_rect.0.center(),
+                plus_rect.center(),
                 egui::Align2::CENTER_CENTER,
                 "+",
                 FontId::proportional(17.0),
-                palette.text_primary,
+                palette.text_secondary,
             );
             if plus_resp.on_hover_text("New tab (⌘T)").clicked() {
                 action = TabBarAction::NewTab;
             }
 
-            // Right-aligned Settings gear icon (exact Windows 11 Notepad placement)
+            // Draggable empty titlebar spacer between `+` and Settings gear
+            let drag_w = (ui.available_width() - 36.0).max(8.0);
+            let (_, drag_resp) = ui.allocate_exact_size(Vec2::new(drag_w, 28.0), Sense::click_and_drag());
+            if drag_resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed()) {
+                ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+            }
+            if drag_resp.double_clicked() {
+                let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
+                ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(!maximized));
+            }
+
+            // Right-aligned Settings gear button
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let (gear_rect, gear_resp) =
                     ui.allocate_exact_size(Vec2::new(30.0, 28.0), Sense::click());
                 if gear_resp.hovered() || settings_open {
                     ui.painter().rect_filled(
-                        gear_rect.shrink(2.0),
-                        CornerRadius::same(6),
+                        gear_rect.shrink(1.0),
+                        CornerRadius::same(7),
                         if settings_open {
                             palette.tab_active_bg
                         } else {
@@ -113,6 +125,16 @@ pub fn show_tab_bar(
         });
     });
 
+    // Subtle bottom hairline only under inactive portions (active tab blends cleanly into menu bar)
+    let rect = inner.response.rect;
+    ui.painter().line_segment(
+        [
+            Pos2::new(rect.left(), rect.bottom()),
+            Pos2::new(rect.right(), rect.bottom()),
+        ],
+        Stroke::new(1.0, palette.subtle_border),
+    );
+
     action
 }
 
@@ -129,12 +151,12 @@ fn draw_single_tab(
     is_active: bool,
     palette: &Palette,
 ) -> SingleTabClick {
-    let height = 32.0;
+    let height = 33.0;
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
 
     let close_size = 18.0;
     let close_rect = Rect::from_center_size(
-        Pos2::new(rect.right() - 15.0, rect.center().y),
+        Pos2::new(rect.right() - 16.0, rect.center().y),
         Vec2::splat(close_size),
     );
 
@@ -151,8 +173,8 @@ fn draw_single_tab(
     };
 
     let rounding = CornerRadius {
-        nw: 7,
-        ne: 7,
+        nw: 8,
+        ne: 8,
         sw: 0,
         se: 0,
     };
@@ -162,30 +184,42 @@ fn draw_single_tab(
     }
 
     if is_active {
-        // Subtle top/side border on active Windows 11 tab
+        // Subtle crisp outline on top & sides + cover bottom border so tab melts into toolbar
         ui.painter().line_segment(
             [
-                Pos2::new(rect.left() + 6.0, rect.top() + 0.5),
-                Pos2::new(rect.right() - 6.0, rect.top() + 0.5),
+                Pos2::new(rect.left() + 7.0, rect.top() + 0.5),
+                Pos2::new(rect.right() - 7.0, rect.top() + 0.5),
+            ],
+            Stroke::new(1.0, palette.subtle_border),
+        );
+        ui.painter().line_segment(
+            [
+                Pos2::new(rect.left() + 0.5, rect.top() + 7.0),
+                Pos2::new(rect.left() + 0.5, rect.bottom()),
+            ],
+            Stroke::new(1.0, palette.subtle_border),
+        );
+        ui.painter().line_segment(
+            [
+                Pos2::new(rect.right() - 0.5, rect.top() + 7.0),
+                Pos2::new(rect.right() - 0.5, rect.bottom()),
             ],
             Stroke::new(1.0, palette.subtle_border),
         );
     } else if !tab_hovered {
-        // Subtle vertical divider between inactive tabs
         ui.painter().line_segment(
             [
-                Pos2::new(rect.right() - 0.5, rect.top() + 7.0),
-                Pos2::new(rect.right() - 0.5, rect.bottom() - 7.0),
+                Pos2::new(rect.right() - 0.5, rect.top() + 8.0),
+                Pos2::new(rect.right() - 0.5, rect.bottom() - 8.0),
             ],
             Stroke::new(1.0, palette.subtle_border),
         );
     }
 
-    // Tab title clipped cleanly before the close button
     let title = doc.display_title();
     let title_clip = Rect::from_min_max(
-        Pos2::new(rect.left() + 10.0, rect.top()),
-        Pos2::new(close_rect.left() - 4.0, rect.bottom()),
+        Pos2::new(rect.left() + 12.0, rect.top()),
+        Pos2::new(close_rect.left() - 6.0, rect.bottom()),
     );
     let text_color = if is_active {
         palette.text_primary
@@ -193,14 +227,13 @@ fn draw_single_tab(
         palette.text_secondary
     };
     ui.painter().with_clip_rect(title_clip).text(
-        Pos2::new(rect.left() + 11.0, rect.center().y),
+        Pos2::new(rect.left() + 12.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         &title,
         FontId::proportional(12.5),
         text_color,
     );
 
-    // Dirty dot when modified & not hovering close, otherwise crisp × button
     let dirty = doc.is_dirty();
     if dirty && !close_hovered {
         ui.painter()
@@ -208,13 +241,13 @@ fn draw_single_tab(
     } else if is_active || tab_hovered {
         if close_hovered {
             ui.painter()
-                .rect_filled(close_rect, CornerRadius::same(4), palette.border);
+                .rect_filled(close_rect, CornerRadius::same(5), palette.border);
         }
         ui.painter().text(
             close_rect.center(),
             egui::Align2::CENTER_CENTER,
             "×",
-            FontId::proportional(13.5),
+            FontId::proportional(14.0),
             if close_hovered {
                 palette.text_primary
             } else {

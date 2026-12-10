@@ -10,9 +10,12 @@ use crate::tab_bar::{TabBarAction, show_tab_bar};
 use crate::theme::Palette;
 use eframe::egui::{self, CentralPanel, Key, Panel, Pos2, RichText, Vec2, ViewportCommand};
 use mcnotepad_core::{
-    AppSettings, Document, OpenFileBehavior, SessionState, StartupBehavior, find_all,
-    next_match_index, prev_match_index, replace_all,
+    AppSettings, Document, FormatAction, OpenFileBehavior, SessionState, StartupBehavior,
+    TextBuffer, ThemeMode, allocate_note_path, apply_format, find_all, icloud_notes_dir,
+    is_in_sync_dir, next_match_index, poll_changed_files, prev_match_index, replace_all,
+    write_synced_note,
 };
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -41,6 +44,9 @@ pub struct McNotepadApp {
     allow_close_now: bool,
     session_dirty: bool,
     last_session_save: Instant,
+    icloud_dir: Option<PathBuf>,
+    icloud_known_mtimes: HashMap<PathBuf, u128>,
+    last_icloud_poll: Instant,
     toast: Option<(String, Instant)>,
     last_window_title: String,
 }
@@ -92,7 +98,8 @@ impl McNotepadApp {
             active_index = 0;
         }
 
-        Self {
+        let icloud_dir = icloud_notes_dir(settings.icloud_sync_enabled);
+        let mut app = Self {
             docs,
             closed_tabs: Vec::new(),
             active_index,
@@ -110,9 +117,17 @@ impl McNotepadApp {
             allow_close_now: false,
             session_dirty: false,
             last_session_save: Instant::now(),
+            icloud_dir,
+            icloud_known_mtimes: HashMap::new(),
+            last_icloud_poll: Instant::now(),
             toast: None,
             last_window_title: String::new(),
+        };
+
+        if app.settings.icloud_sync_enabled && app.icloud_dir.is_some() {
+            app.sync_icloud_pull(false);
         }
+        app
     }
 
     fn active_doc(&self) -> &Document {
@@ -135,6 +150,128 @@ impl McNotepadApp {
         self.active_index = self.docs.len() - 1;
         self.settings_open = false;
         self.session_dirty = true;
+    }
+
+    fn new_icloud_tab(&mut self) {
+        let Some(sync_dir) = self.icloud_dir.clone().or_else(|| icloud_notes_dir(true)) else {
+            self.notify("iCloud Drive not available on this Mac");
+            return;
+        };
+        self.icloud_dir = Some(sync_dir.clone());
+        let path = allocate_note_path(&sync_dir, "Note");
+        if let Ok(mtime) = write_synced_note(
+            &path,
+            "",
+            mcnotepad_core::TextEncoding::Utf8,
+            mcnotepad_core::LineEnding::Lf,
+        ) {
+            self.icloud_known_mtimes.insert(path.clone(), mtime);
+            if let Ok(doc) = Document::from_file(self.next_doc_id, path) {
+                self.next_doc_id += 1;
+                self.docs.push(doc);
+                self.active_index = self.docs.len() - 1;
+                self.settings_open = false;
+                self.session_dirty = true;
+                self.notify("Created iCloud Drive note");
+            }
+        }
+    }
+
+    fn sync_icloud_pull(&mut self, notify_user: bool) {
+        let Some(sync_dir) = self.icloud_dir.clone() else {
+            return;
+        };
+        let (changes, _removed) = poll_changed_files(&sync_dir, &mut self.icloud_known_mtimes);
+        let mut updated_count = 0usize;
+
+        for change in changes {
+            if let Some(existing) = self
+                .docs
+                .iter_mut()
+                .find(|d| d.path.as_ref() == Some(&change.path))
+            {
+                // Apply remote update cleanly if content differs and tab isn't mid-unsaved local edit
+                if !existing.is_dirty() && existing.buffer.to_string_full() != change.content {
+                    let caret = existing.buffer.caret();
+                    existing.buffer = TextBuffer::from_str(&change.content);
+                    existing.buffer.set_caret(caret);
+                    existing.encoding = change.encoding;
+                    existing.line_ending = change.line_ending;
+                    existing.saved_revision = existing.buffer.revision();
+                    existing.metadata_dirty = false;
+                    updated_count += 1;
+                }
+            } else {
+                let mut doc = Document {
+                    id: self.next_doc_id,
+                    path: Some(change.path.clone()),
+                    untitled_number: 0,
+                    buffer: TextBuffer::from_str(&change.content),
+                    encoding: change.encoding,
+                    line_ending: change.line_ending,
+                    saved_revision: 0,
+                    metadata_dirty: false,
+                    scroll_offset: [0.0, 0.0],
+                };
+                doc.saved_revision = doc.buffer.revision();
+                self.next_doc_id += 1;
+
+                // Replace the initial empty Untitled tab if it's the only untouched tab
+                let replace_empty = self.docs.len() == 1
+                    && self.docs[0].path.is_none()
+                    && !self.docs[0].is_dirty()
+                    && self.docs[0].buffer.is_empty();
+                if replace_empty {
+                    self.docs[0] = doc;
+                    self.active_index = 0;
+                } else {
+                    self.docs.push(doc);
+                }
+                updated_count += 1;
+            }
+        }
+
+        self.last_icloud_poll = Instant::now();
+        if notify_user {
+            if updated_count > 0 {
+                self.notify(format!("Synced {} note(s) from iCloud Drive", updated_count));
+            } else {
+                self.notify("iCloud Drive is up to date");
+            }
+        }
+    }
+
+    fn sync_icloud_push_dirty(&mut self) {
+        let Some(sync_dir) = self.icloud_dir.clone() else {
+            return;
+        };
+        if !self.settings.icloud_sync_enabled {
+            return;
+        }
+        for doc in &mut self.docs {
+            if let Some(path) = doc.path.clone()
+                && is_in_sync_dir(&path, &sync_dir)
+                && doc.is_dirty()
+            {
+                let content = doc.buffer.to_string_full();
+                if let Ok(mtime) = write_synced_note(&path, &content, doc.encoding, doc.line_ending)
+                {
+                    self.icloud_known_mtimes.insert(path, mtime);
+                    doc.saved_revision = doc.buffer.revision();
+                    doc.metadata_dirty = false;
+                }
+            }
+        }
+    }
+
+    fn icloud_synced_tab_count(&self) -> usize {
+        let Some(sync_dir) = &self.icloud_dir else {
+            return 0;
+        };
+        self.docs
+            .iter()
+            .filter(|d| d.path.as_ref().is_some_and(|p| is_in_sync_dir(p, sync_dir)))
+            .count()
     }
 
     fn reopen_closed_tab(&mut self) {
@@ -526,6 +663,7 @@ impl McNotepadApp {
         match action {
             MenuAction::None => {}
             MenuAction::NewTab => self.new_tab(),
+            MenuAction::NewICloudTab => self.new_icloud_tab(),
             MenuAction::NewWindow => self.spawn_new_window(None),
             MenuAction::Open => self.open_files_dialog(),
             MenuAction::OpenRecent(path) => self.open_path(path),
@@ -612,6 +750,50 @@ impl McNotepadApp {
                 self.settings.word_wrap = !self.settings.word_wrap;
                 self.settings.save();
             }
+            MenuAction::ToggleFormatting => {
+                self.settings.formatting_enabled = !self.settings.formatting_enabled;
+                self.settings.save();
+            }
+            MenuAction::Format(fmt_action) => {
+                apply_format(&mut self.active_doc_mut().buffer, fmt_action);
+                self.editor_state.scroll_to_caret = true;
+                self.session_dirty = true;
+            }
+            MenuAction::SyncICloudNow => {
+                self.sync_icloud_push_dirty();
+                self.sync_icloud_pull(true);
+            }
+            MenuAction::OpenICloudFolder => {
+                if let Some(dir) = self.icloud_dir.clone().or_else(|| icloud_notes_dir(true)) {
+                    let _ = Command::new("open").arg(&dir).spawn();
+                }
+            }
+            MenuAction::ToggleICloudSync => {
+                self.settings.icloud_sync_enabled = !self.settings.icloud_sync_enabled;
+                self.settings.save();
+                if self.settings.icloud_sync_enabled {
+                    self.icloud_dir = icloud_notes_dir(true);
+                    self.sync_icloud_pull(true);
+                } else {
+                    self.notify("iCloud Drive auto-sync paused");
+                }
+            }
+            MenuAction::CycleTheme => {
+                self.settings.theme = match self.settings.theme {
+                    ThemeMode::System => {
+                        if self.palette.is_dark {
+                            ThemeMode::Light
+                        } else {
+                            ThemeMode::Dark
+                        }
+                    }
+                    ThemeMode::Light => ThemeMode::Dark,
+                    ThemeMode::Dark => ThemeMode::Light,
+                };
+                self.palette = Palette::resolve(self.settings.theme);
+                self.palette.apply_to_egui(ctx);
+                self.settings.save();
+            }
         }
     }
 
@@ -667,6 +849,19 @@ impl McNotepadApp {
                 Key::G if cmd => self.find_next(),
                 Key::G if ctrl => self.open_goto(),
                 Key::L if cmd => self.open_goto(),
+                Key::I if cmd && shift => self.new_icloud_tab(),
+                Key::B if cmd && !find_has_focus && !self.settings_open => {
+                    apply_format(&mut self.active_doc_mut().buffer, FormatAction::Bold);
+                    self.session_dirty = true;
+                }
+                Key::I if cmd && !find_has_focus && !self.settings_open => {
+                    apply_format(&mut self.active_doc_mut().buffer, FormatAction::Italic);
+                    self.session_dirty = true;
+                }
+                Key::K if cmd && !find_has_focus && !self.settings_open => {
+                    apply_format(&mut self.active_doc_mut().buffer, FormatAction::Link);
+                    self.session_dirty = true;
+                }
                 Key::E if cmd => self.search_web_selection(),
                 Key::F3 if shift => self.find_prev(),
                 Key::F3 => self.find_next(),
@@ -904,9 +1099,16 @@ impl eframe::App for McNotepadApp {
             ctx.send_viewport_cmd(ViewportCommand::Title(new_title));
         }
 
-        // Throttled session auto-save (Windows 11 Notepad instant restore)
-        if self.session_dirty && self.last_session_save.elapsed() >= Duration::from_millis(900) {
+        // Throttled session & iCloud Drive auto-save + background pull
+        if self.session_dirty && self.last_session_save.elapsed() >= Duration::from_millis(750) {
+            self.sync_icloud_push_dirty();
             self.save_session_if_enabled();
+        }
+        if self.settings.icloud_sync_enabled
+            && self.icloud_dir.is_some()
+            && self.last_icloud_poll.elapsed() >= Duration::from_millis(1600)
+        {
+            self.sync_icloud_pull(false);
         }
 
         // 1. Top Tab Bar (Windows 11 rounded tabs + "+" + Settings gear)
@@ -933,7 +1135,7 @@ impl eframe::App for McNotepadApp {
                 }
             });
 
-        // 2. Menu Bar (`File | Edit | View`) when not on the Settings screen
+        // 2. Menu Bar (`File | Edit | View` + Formatting + iCloud + Quick Settings)
         if !self.settings_open {
             Panel::top("mcnotepad_menu_bar")
                 .frame(egui::Frame::NONE)
@@ -941,12 +1143,16 @@ impl eframe::App for McNotepadApp {
                     let can_undo = self.active_doc().buffer.can_undo();
                     let can_redo = self.active_doc().buffer.can_redo();
                     let has_sel = !self.active_doc().buffer.selection().is_empty();
+                    let icloud_avail = self.icloud_dir.is_some();
+                    let icloud_count = self.icloud_synced_tab_count();
                     let action = show_menu_bar(
                         ui,
                         &self.settings,
                         can_undo,
                         can_redo,
                         has_sel,
+                        icloud_avail,
+                        icloud_count,
                         &self.palette,
                     );
                     self.execute_menu_action(&ctx, action);
@@ -999,10 +1205,15 @@ impl eframe::App for McNotepadApp {
                 editor_top_right = ui.max_rect().right_top();
 
                 if self.settings_open {
+                    let icloud_display = self
+                        .icloud_dir
+                        .as_ref()
+                        .map(|_| "iCloud Drive/McNotepad");
                     let s_action = show_settings_view(
                         ui,
                         &mut self.settings,
                         &self.fonts,
+                        icloud_display,
                         &self.palette,
                     );
                     match s_action {
@@ -1016,7 +1227,21 @@ impl eframe::App for McNotepadApp {
                                 &self.settings.font_family,
                                 self.settings.font_style,
                             );
+                            if self.settings.icloud_sync_enabled && self.icloud_dir.is_none() {
+                                self.icloud_dir = icloud_notes_dir(true);
+                            }
                             self.settings.save();
+                        }
+                        SettingsAction::SyncICloudNow => {
+                            self.sync_icloud_push_dirty();
+                            self.sync_icloud_pull(true);
+                        }
+                        SettingsAction::OpenICloudFolder => {
+                            if let Some(dir) =
+                                self.icloud_dir.clone().or_else(|| icloud_notes_dir(true))
+                            {
+                                let _ = Command::new("open").arg(&dir).spawn();
+                            }
                         }
                         SettingsAction::ResetDefaults => {
                             self.settings = AppSettings::default();
@@ -1040,6 +1265,7 @@ impl eframe::App for McNotepadApp {
 
                     let font_size = self.settings.effective_font_size();
                     let word_wrap = self.settings.word_wrap;
+                    let formatting_enabled = self.settings.formatting_enabled;
                     let tab_width = self.settings.tab_width;
                     let auto_indent = self.settings.auto_indent;
                     let matches = self.find_state.matches.clone();
@@ -1054,6 +1280,7 @@ impl eframe::App for McNotepadApp {
                         &palette,
                         font_size,
                         word_wrap,
+                        formatting_enabled,
                         tab_width,
                         auto_indent,
                         &matches,

@@ -9,8 +9,11 @@ final class NoteStore: ObservableObject {
     @Published var railMode: LeftRailMode = .rail
     @Published var searchFilter: String = ""
     @Published var showingTrash: Bool = false
+    let cloudSync = CloudSyncManager()
 
     private var saveWorkItem: DispatchWorkItem?
+    private var cloudPushWorkItem: DispatchWorkItem?
+    private var syncTimer: Timer?
     private let encoder: JSONEncoder = {
         let e = JSONEncoder()
         e.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -33,6 +36,96 @@ final class NoteStore: ObservableObject {
         loadFromDisk()
         railMode = settings.defaultRailMode
         ensureAtLeastOneActiveTab()
+        startCloudSyncTimer()
+        if cloudSync.isConnected {
+            syncFromCloud()
+        }
+    }
+
+    func connectICloudFolder(_ url: URL) {
+        cloudSync.connectFolder(url: url)
+        syncFromCloud()
+        pushAllActiveTabsToCloud()
+    }
+
+    func syncNow() {
+        guard cloudSync.isConnected else { return }
+        pushAllActiveTabsToCloud()
+        syncFromCloud()
+    }
+
+    func syncFromCloud() {
+        guard cloudSync.isConnected else { return }
+        let remoteFiles = cloudSync.pullChangedFiles()
+        var changed = false
+
+        for file in remoteFiles {
+            if let idx = tabs.firstIndex(where: { $0.syncFileName == file.filename && !$0.isTrashed }) {
+                if tabs[idx].content != file.content && file.modifiedAt >= tabs[idx].updatedAt.addingTimeInterval(-1.0) {
+                    tabs[idx].content = file.content
+                    tabs[idx].lineEnding = file.lineEnding
+                    tabs[idx].encoding = file.encoding
+                    tabs[idx].updatedAt = file.modifiedAt
+                    changed = true
+                }
+            } else {
+                let stem = (file.filename as NSString).deletingPathExtension
+                let newTab = NoteTab(
+                    customTitle: stem,
+                    content: file.content,
+                    createdAt: file.modifiedAt,
+                    updatedAt: file.modifiedAt,
+                    lineEnding: file.lineEnding,
+                    encoding: file.encoding,
+                    syncFileName: file.filename
+                )
+                tabs.insert(newTab, at: 0)
+                changed = true
+            }
+        }
+
+        if changed {
+            ensureAtLeastOneActiveTab()
+            scheduleSave()
+        }
+    }
+
+    private func pushAllActiveTabsToCloud() {
+        guard cloudSync.isConnected else { return }
+        for i in tabs.indices where !tabs[i].isTrashed {
+            if tabs[i].content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tabs[i].syncFileName == nil {
+                continue
+            }
+            if let filename = cloudSync.pushNote(tabs[i]) {
+                tabs[i].syncFileName = filename
+            }
+        }
+        scheduleSave()
+    }
+
+    private func scheduleCloudPush(for id: UUID) {
+        guard cloudSync.isConnected else { return }
+        cloudPushWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self,
+                  let idx = self.tabs.firstIndex(where: { $0.id == id && !$0.isTrashed })
+            else { return }
+            if let filename = self.cloudSync.pushNote(self.tabs[idx]) {
+                self.tabs[idx].syncFileName = filename
+                self.scheduleSave()
+            }
+        }
+        cloudPushWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.65, execute: item)
+    }
+
+    private func startCloudSyncTimer() {
+        syncTimer?.invalidate()
+        syncTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.syncFromCloud()
+            }
+        }
     }
 
     var activeTabs: [NoteTab] {
@@ -120,6 +213,7 @@ final class NoteStore: ObservableObject {
             tabs[idx].content = content
             tabs[idx].updatedAt = Date()
             scheduleSave()
+            scheduleCloudPush(for: id)
         }
     }
 
@@ -144,6 +238,10 @@ final class NoteStore: ObservableObject {
 
     func moveTabToTrash(_ id: UUID) {
         guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
+        if let syncedName = tabs[idx].syncFileName {
+            cloudSync.removeFile(named: syncedName)
+            tabs[idx].syncFileName = nil
+        }
         // If empty and untitled, remove immediately instead of cluttering trash
         if tabs[idx].content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && (tabs[idx].customTitle == nil || tabs[idx].customTitle!.isEmpty)

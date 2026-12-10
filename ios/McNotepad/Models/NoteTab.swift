@@ -54,6 +54,7 @@ struct NoteTab: Identifiable, Codable, Equatable {
     var lineEnding: LineEndingStyle
     var encoding: TextEncodingStyle
     var cursorLocation: Int
+    var syncFileName: String?
 
     init(
         id: UUID = UUID(),
@@ -66,7 +67,8 @@ struct NoteTab: Identifiable, Codable, Equatable {
         trashedAt: Date? = nil,
         lineEnding: LineEndingStyle = .lf,
         encoding: TextEncodingStyle = .utf8,
-        cursorLocation: Int = 0
+        cursorLocation: Int = 0,
+        syncFileName: String? = nil
     ) {
         self.id = id
         self.customTitle = customTitle
@@ -79,6 +81,7 @@ struct NoteTab: Identifiable, Codable, Equatable {
         self.lineEnding = lineEnding
         self.encoding = encoding
         self.cursorLocation = cursorLocation
+        self.syncFileName = syncFileName
     }
 
     var displayTitle: String {

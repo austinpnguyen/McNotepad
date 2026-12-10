@@ -7,6 +7,8 @@ pub enum SettingsAction {
     None,
     Close,
     Changed,
+    SyncICloudNow,
+    OpenICloudFolder,
     ResetDefaults,
 }
 
@@ -14,6 +16,7 @@ pub fn show_settings_view(
     ui: &mut egui::Ui,
     settings: &mut AppSettings,
     fonts: &FontManager,
+    icloud_dir_display: Option<&str>,
     palette: &Palette,
 ) -> SettingsAction {
     let mut action = SettingsAction::None;
@@ -324,6 +327,19 @@ pub fn show_settings_view(
                     ui.separator();
                     ui.horizontal(|ui| {
                         ui.label(
+                            RichText::new("Formatting toolbar & Markdown styling")
+                                .font(FontId::proportional(14.0))
+                                .color(palette.text_primary),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.checkbox(&mut settings.formatting_enabled, "").changed() {
+                                action = SettingsAction::Changed;
+                            }
+                        });
+                    });
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.label(
                             RichText::new("Auto-indent on Enter")
                                 .font(FontId::proportional(14.0))
                                 .color(palette.text_primary),
@@ -361,6 +377,47 @@ pub fn show_settings_view(
                                 });
                         });
                     });
+                });
+
+                ui.add_space(16.0);
+                section_heading(ui, "iCloud Drive Sync (Mac ↔ iPhone)", palette);
+
+                setting_card(ui, palette, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new("Sync notes via iCloud Drive")
+                                    .font(FontId::proportional(14.0))
+                                    .color(palette.text_primary),
+                            );
+                            let sub = match icloud_dir_display {
+                                Some(path) => format!("Shared folder: {}", path),
+                                None => "iCloud Drive folder not found on this Mac".to_owned(),
+                            };
+                            ui.label(
+                                RichText::new(sub)
+                                    .font(FontId::proportional(12.0))
+                                    .color(palette.text_muted),
+                            );
+                        });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.checkbox(&mut settings.icloud_sync_enabled, "").changed() {
+                                action = SettingsAction::Changed;
+                            }
+                        });
+                    });
+
+                    if icloud_dir_display.is_some() {
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("Sync now").clicked() {
+                                action = SettingsAction::SyncICloudNow;
+                            }
+                            if ui.button("Open iCloud folder in Finder").clicked() {
+                                action = SettingsAction::OpenICloudFolder;
+                            }
+                        });
+                    }
                 });
 
                 ui.add_space(16.0);

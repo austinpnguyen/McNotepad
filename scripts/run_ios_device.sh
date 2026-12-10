@@ -24,12 +24,12 @@ if [[ -z "$DEVICE_ID" ]]; then
     exit 1
 fi
 
-echo "Building McNotepad for iOS device ($DEVICE_ID)..."
+echo "Building and signing McNotepad for iOS..."
 xcodebuild \
     -project McNotepad.xcodeproj \
     -scheme McNotepad \
     -configuration Debug \
-    -destination "id=$DEVICE_ID" \
+    -destination "generic/platform=iOS" \
     -derivedDataPath "$IOS_DIR/DerivedData" \
     -allowProvisioningUpdates \
     build

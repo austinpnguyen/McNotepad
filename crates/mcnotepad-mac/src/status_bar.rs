@@ -24,20 +24,25 @@ pub fn show_status_bar(
         .fill(palette.status_bar_bg)
         .stroke(Stroke::new(1.0, palette.subtle_border))
         .inner_margin(egui::Margin {
-            left: 12,
-            right: 12,
+            left: 16,
+            right: 16,
             top: 4,
             bottom: 4,
         });
 
     frame.show(ui, |ui| {
         ui.set_min_height(22.0);
+        // Flat borderless Fluent buttons inside status bar
+        ui.style_mut().visuals.widgets.inactive.bg_fill = egui::Color32::TRANSPARENT;
+        ui.style_mut().visuals.widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+        ui.style_mut().visuals.widgets.inactive.bg_stroke = Stroke::NONE;
+
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(12.0, 0.0);
 
             let pos = doc.buffer.cursor_position();
             let ln_col_label = format!("Ln {}, Col {}", pos.line, pos.col);
-            let ln_btn = ui
+            if ui
                 .add(
                     Button::new(
                         RichText::new(ln_col_label)
@@ -46,8 +51,9 @@ pub fn show_status_bar(
                     )
                     .frame(false),
                 )
-                .on_hover_text("Go to line (⌘L)");
-            if ln_btn.clicked() {
+                .on_hover_text("Go to line (⌘L)")
+                .clicked()
+            {
                 action = StatusBarAction::OpenGoToLine;
             }
 
@@ -75,16 +81,16 @@ pub fn show_status_bar(
                     .color(palette.text_secondary),
             );
 
-            // Right side: Encoding | Line Ending | Zoom (exact Windows 11 Notepad order from right)
+            // Right side: Encoding | Line Ending | Zoom (flat borderless Windows 11 layout)
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(10.0, 0.0);
+                ui.spacing_mut().item_spacing = Vec2::new(12.0, 0.0);
 
                 ui.menu_button(
                     RichText::new(doc.encoding.display_name())
                         .font(FontId::proportional(11.5))
                         .color(palette.text_secondary),
                     |ui| {
-                        ui.set_min_width(160.0);
+                        ui.set_min_width(168.0);
                         for enc in TextEncoding::ALL {
                             let selected = doc.encoding == enc;
                             if ui.selectable_label(selected, enc.display_name()).clicked() {
@@ -102,7 +108,7 @@ pub fn show_status_bar(
                         .font(FontId::proportional(11.5))
                         .color(palette.text_secondary),
                     |ui| {
-                        ui.set_min_width(150.0);
+                        ui.set_min_width(154.0);
                         for eol in LineEnding::ALL {
                             let selected = doc.line_ending == eol;
                             if ui.selectable_label(selected, eol.display_name()).clicked() {
@@ -120,7 +126,7 @@ pub fn show_status_bar(
                         .font(FontId::proportional(11.5))
                         .color(palette.text_secondary),
                     |ui| {
-                        ui.set_min_width(140.0);
+                        ui.set_min_width(148.0);
                         if ui.button("Zoom in (⌘+)").clicked() {
                             action = StatusBarAction::ZoomIn;
                             ui.close();
@@ -143,7 +149,7 @@ pub fn show_status_bar(
 }
 
 fn separator(ui: &mut egui::Ui, palette: &Palette) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(1.0, 13.0), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(1.0, 12.0), egui::Sense::hover());
     ui.painter().line_segment(
         [rect.center_top(), rect.center_bottom()],
         Stroke::new(1.0, palette.border),

@@ -1,8 +1,16 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SettingsSheetView: View {
     @ObservedObject var store: NoteStore
+    @ObservedObject var cloudSync: CloudSyncManager
     @Environment(\.dismiss) private var dismiss
+    @State private var showFolderPicker = false
+
+    init(store: NoteStore) {
+        self.store = store
+        self.cloudSync = store.cloudSync
+    }
 
     var body: some View {
         NavigationStack {
@@ -64,6 +72,47 @@ struct SettingsSheetView: View {
                     Toggle("Spell check & autocorrect", isOn: $store.settings.spellCheck)
                 }
 
+                Section {
+                    HStack {
+                        Label(
+                            cloudSync.isConnected ? "iCloud Drive: \(cloudSync.folderName)" : "Not Connected",
+                            systemImage: cloudSync.isConnected ? "icloud.fill" : "icloud.slash"
+                        )
+                        .foregroundStyle(cloudSync.isConnected ? Color.accentColor : Color.secondary)
+                        Spacer()
+                        if let last = cloudSync.lastSyncDate {
+                            Text(last, style: .time)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Button {
+                        showFolderPicker = true
+                    } label: {
+                        Label(
+                            cloudSync.isConnected ? "Change iCloud Drive Folder" : "Connect iCloud Drive/McNotepad",
+                            systemImage: "folder.badge.gearshape"
+                        )
+                    }
+
+                    if cloudSync.isConnected {
+                        Button {
+                            store.syncNow()
+                        } label: {
+                            Label("Sync Now", systemImage: "arrow.triangle.2.circlepath")
+                        }
+
+                        Button("Disconnect iCloud Sync", role: .destructive) {
+                            cloudSync.disconnect()
+                        }
+                    }
+                } header: {
+                    Text("iCloud Drive Sync (Mac ↔ iPhone)")
+                } footer: {
+                    Text("Select the McNotepad folder inside iCloud Drive to sync plain-text notes automatically with McNotepad on macOS.")
+                }
+
                 Section("Trash") {
                     HStack {
                         Text("Items in Trash")
@@ -106,6 +155,15 @@ struct SettingsSheetView: View {
             }
             .onChange(of: store.settings) { _, _ in
                 store.scheduleSave()
+            }
+            .fileImporter(
+                isPresented: $showFolderPicker,
+                allowedContentTypes: [.folder],
+                allowsMultipleSelection: false
+            ) { result in
+                if case .success(let urls) = result, let folderURL = urls.first {
+                    store.connectICloudFolder(folderURL)
+                }
             }
         }
     }

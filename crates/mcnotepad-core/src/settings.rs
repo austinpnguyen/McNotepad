@@ -96,6 +96,8 @@ pub struct AppSettings {
     pub recent_files: Vec<PathBuf>,
     pub search_engine_url: String,
     pub window_size: [f32; 2],
+    pub icloud_sync_enabled: bool,
+    pub formatting_enabled: bool,
 }
 
 impl Default for AppSettings {
@@ -104,7 +106,7 @@ impl Default for AppSettings {
             theme: ThemeMode::System,
             font_family: "SF Mono".to_owned(),
             font_style: FontStyle::Regular,
-            font_size: 13.0,
+            font_size: 14.0,
             word_wrap: true,
             show_status_bar: true,
             startup_behavior: StartupBehavior::ContinuePreviousSession,
@@ -115,6 +117,8 @@ impl Default for AppSettings {
             recent_files: Vec::new(),
             search_engine_url: "https://www.bing.com/search?q=".to_owned(),
             window_size: [1040.0, 700.0],
+            icloud_sync_enabled: true,
+            formatting_enabled: true,
         }
     }
 }
