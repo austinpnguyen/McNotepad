@@ -179,8 +179,54 @@ final class LineNumberUITextView: UITextView {
             if abs(oldValue - topClearance) > 0.5 { updateGutterInset() }
         }
     }
+    var onSanitizedPaste: (() -> Void)?
 
     let gutterWidth: CGFloat = 32
+
+    static func makeTextKit1(frame: CGRect) -> LineNumberUITextView {
+        let storage = NSTextStorage()
+        let layoutManager = NSLayoutManager()
+        storage.addLayoutManager(layoutManager)
+        let container = NSTextContainer(size: CGSize(width: max(200, frame.width), height: CGFloat.greatestFiniteMagnitude))
+        container.widthTracksTextView = true
+        layoutManager.addTextContainer(container)
+        return LineNumberUITextView(frame: frame, textContainer: container)
+    }
+
+    /// Always sanitize pasted text so dark-mode web/chat/PDF copies never paste invisible white-on-white text.
+    override func paste(_ sender: Any?) {
+        guard let raw = UIPasteboard.general.string else {
+            super.paste(sender)
+            return
+        }
+        let normalized = raw
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let sel = selectedRange
+        if isRawMarkdownMode {
+            let mono = UIFont.monospacedSystemFont(ofSize: max(12, editorBaseFont.pointSize - 1.5), weight: .regular)
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: mono,
+                .foregroundColor: UIColor.label,
+                .paragraphStyle: iOSWysiwygCodec.paragraphStyle(spacingAfter: 2),
+            ]
+            let attr = NSAttributedString(string: normalized, attributes: attrs)
+            textStorage.beginEditing()
+            textStorage.replaceCharacters(in: sel, with: attr)
+            textStorage.endEditing()
+            selectedRange = NSRange(location: sel.location + attr.length, length: 0)
+            typingAttributes = attrs
+        } else {
+            let rich = iOSWysiwygCodec.attributedString(fromMarkdown: normalized, baseFont: editorBaseFont, accent: accentColor)
+            textStorage.beginEditing()
+            textStorage.replaceCharacters(in: sel, with: rich)
+            textStorage.endEditing()
+            selectedRange = NSRange(location: sel.location + rich.length, length: 0)
+            typingAttributes = iOSWysiwygCodec.bodyAttributes(baseFont: editorBaseFont)
+        }
+        setNeedsDisplay()
+        onSanitizedPaste?()
+    }
 
     func updateGutterInset() {
         let leftInset: CGFloat = showLineNumbers ? (gutterWidth + 12) : 20
@@ -378,8 +424,12 @@ struct NotepadTextView: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> LineNumberUITextView {
-        let tv = LineNumberUITextView()
+        let tv = LineNumberUITextView.makeTextKit1(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
         tv.delegate = context.coordinator
+        tv.onSanitizedPaste = { [weak coord = context.coordinator, weak tv] in
+            guard let tv else { return }
+            coord?.syncMarkdownFrom(tv)
+        }
         tv.backgroundColor = .systemBackground
         tv.textColor = .label
         tv.tintColor = accentColor

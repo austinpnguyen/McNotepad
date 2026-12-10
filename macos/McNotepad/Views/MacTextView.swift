@@ -1,9 +1,75 @@
 import AppKit
 import SwiftUI
 
+/// Custom `NSScrollView` that continuously keeps the TextKit 1 `ProNotepadNSTextView` frame width,
+/// optimal reading measure inset, and `NSTextContainer` width in perfect sync on every layout pass
+/// (window resize, `NavigationSplitView` sidebar toggle, mode switch, and large paste).
+final class EditorialTextScrollView: NSScrollView {
+    var wordWrapEnabled: Bool = true
+    var isRawMarkdownMode: Bool = false
+    var showColumnRuler: Bool = false
+
+    override func layout() {
+        super.layout()
+        syncDocumentGeometry()
+    }
+
+    func syncDocumentGeometry() {
+        guard let tv = documentView as? ProNotepadNSTextView,
+              let container = tv.textContainer
+        else { return }
+
+        let contentW = max(200, contentSize.width)
+        let contentH = max(200, contentSize.height)
+
+        // Optimal Editorial Reading Measure on wide screens in WYSIWYG mode;
+        // precision left margin in Raw Markdown or when Column Ruler is shown.
+        let horizontalInset: CGFloat
+        if !isRawMarkdownMode && wordWrapEnabled && !showColumnRuler && contentW > 820 {
+            horizontalInset = max(44, min(140, (contentW - 740) * 0.5))
+        } else {
+            horizontalInset = showColumnRuler ? 24 : 36
+        }
+
+        if abs(tv.textContainerInset.width - horizontalInset) > 0.5 || abs(tv.textContainerInset.height - 28) > 0.5 {
+            tv.textContainerInset = NSSize(width: horizontalInset, height: 28)
+        }
+
+        hasHorizontalScroller = !wordWrapEnabled
+        tv.isHorizontallyResizable = !wordWrapEnabled
+        tv.minSize = NSSize(width: contentW, height: contentH)
+
+        if wordWrapEnabled {
+            let targetContainerW = max(120, contentW - horizontalInset * 2)
+            container.widthTracksTextView = false
+            if abs(container.containerSize.width - targetContainerW) > 0.5 || container.containerSize.height < 1_000_000 {
+                container.containerSize = NSSize(width: targetContainerW, height: CGFloat.greatestFiniteMagnitude)
+            }
+            if abs(tv.frame.size.width - contentW) > 0.5 {
+                var f = tv.frame
+                f.size.width = contentW
+                f.size.height = max(f.size.height, contentH)
+                tv.frame = f
+            }
+        } else {
+            container.widthTracksTextView = false
+            container.containerSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+            if tv.frame.size.width < contentW {
+                var f = tv.frame
+                f.size.width = contentW
+                f.size.height = max(f.size.height, contentH)
+                tv.frame = f
+            }
+        }
+
+        verticalRulerView?.needsDisplay = true
+    }
+}
+
 /// Editorial-grade single-pane Live WYSIWYG `NSTextView` for macOS:
+/// - Explicit TextKit 1 stack from birth (zero TextKit 2 → 1 fallback blank-canvas glitches)
+/// - Sanitizes pasted text (`⌘V`) so dark-mode HTML/RTF never pastes invisible white-on-white text
 /// - Draws Apple Notes / Things 3-style Retina vector circular checkboxes directly over `☐`/`☑`
-/// - Adaptive optimal reading measure on wide screens in WYSIWYG mode; full-width precision in Raw MD / Column Ruler
 /// - Whisper-subtle, seamless Line Numbers gutter with active-line accent bar
 struct MacTextView: NSViewRepresentable {
     let tabID: UUID
@@ -27,23 +93,27 @@ struct MacTextView: NSViewRepresentable {
         Coordinator(self)
     }
 
-    func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSScrollView()
+    func makeNSView(context: Context) -> EditorialTextScrollView {
+        let scrollView = EditorialTextScrollView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = !wordWrap
         scrollView.autohidesScrollers = true
         scrollView.borderType = .noBorder
         scrollView.drawsBackground = true
         scrollView.backgroundColor = .textBackgroundColor
+        scrollView.wordWrapEnabled = wordWrap
+        scrollView.isRawMarkdownMode = isRawMarkdownMode
+        scrollView.showColumnRuler = showColumnRuler
 
-        let textView = ProNotepadNSTextView()
+        let textView = ProNotepadNSTextView.makeTextKit1(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
         textView.delegate = context.coordinator
-        textView.isRichText = true
+        textView.isRichText = !isRawMarkdownMode
         textView.importsGraphics = false
         textView.allowsUndo = true
         textView.isEditable = true
         textView.isSelectable = true
         textView.usesFindBar = false
+        textView.usesAdaptiveColorMappingForDarkAppearance = true
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isAutomaticTextReplacementEnabled = false
@@ -55,7 +125,7 @@ struct MacTextView: NSViewRepresentable {
         textView.insertionPointColor = accentColor
         textView.textContainerInset = NSSize(width: 44, height: 28)
         textView.autoresizingMask = [.width]
-        textView.minSize = NSSize(width: 0, height: 0)
+        textView.minSize = NSSize(width: 200, height: 200)
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = !wordWrap
@@ -66,9 +136,8 @@ struct MacTextView: NSViewRepresentable {
             coord?.syncMarkdownFromTextView(tv)
         }
 
-        applyDocumentContent(to: textView, markdown: markdownText, baseFont: font, accent: accentColor, rawMode: isRawMarkdownMode)
-
         scrollView.documentView = textView
+        applyDocumentContent(to: textView, markdown: markdownText, baseFont: font, accent: accentColor, rawMode: isRawMarkdownMode)
 
         let ruler = LineNumberRulerView(textView: textView)
         ruler.accentColor = accentColor
@@ -85,20 +154,28 @@ struct MacTextView: NSViewRepresentable {
             ruler?.needsDisplay = true
         }
 
+        scrollView.syncDocumentGeometry()
+
         context.coordinator.lastTabID = tabID
         context.coordinator.lastFont = font
         context.coordinator.lastAccent = accentColor
         context.coordinator.lastRawMode = isRawMarkdownMode
         context.coordinator.lastExternalRevision = externalRevision
         DispatchQueue.main.async {
+            scrollView.syncDocumentGeometry()
             onTextViewReady(textView)
         }
         return scrollView
     }
 
-    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+    func updateNSView(_ scrollView: EditorialTextScrollView, context: Context) {
         context.coordinator.parent = self
         guard let tv = scrollView.documentView as? ProNotepadNSTextView else { return }
+
+        scrollView.wordWrapEnabled = wordWrap
+        scrollView.isRawMarkdownMode = isRawMarkdownMode
+        scrollView.showColumnRuler = showColumnRuler
+
         tv.baseFont = font
         tv.accentColor = accentColor
         tv.insertionPointColor = accentColor
@@ -140,43 +217,17 @@ struct MacTextView: NSViewRepresentable {
             context.coordinator.lastExternalRevision = externalRevision
         }
 
-        // Optimal Editorial Reading Measure on wide monitors (Bear / iA Writer craft)
-        let contentW = scrollView.contentSize.width
-        let horizontalInset: CGFloat
-        if !isRawMarkdownMode && wordWrap && !showColumnRuler && contentW > 820 {
-            horizontalInset = max(44, min(140, (contentW - 740) * 0.5))
-        } else {
-            horizontalInset = showColumnRuler ? 24 : 36
-        }
-        if abs(tv.textContainerInset.width - horizontalInset) > 1 {
-            tv.textContainerInset = NSSize(width: horizontalInset, height: 28)
-        }
-
-        // Sync Word Wrap
-        scrollView.hasHorizontalScroller = !wordWrap
-        tv.isHorizontallyResizable = !wordWrap
-        if let container = tv.textContainer {
-            if wordWrap {
-                container.widthTracksTextView = true
-                container.containerSize = NSSize(
-                    width: max(120, contentW - horizontalInset * 2),
-                    height: CGFloat.greatestFiniteMagnitude
-                )
-            } else {
-                container.widthTracksTextView = false
-                container.containerSize = NSSize(
-                    width: CGFloat.greatestFiniteMagnitude,
-                    height: CGFloat.greatestFiniteMagnitude
-                )
-            }
-        }
-
         tv.isContinuousSpellCheckingEnabled = spellCheck
         tv.isAutomaticSpellingCorrectionEnabled = spellCheck
 
         if scrollView.rulersVisible != showLineNumbers {
             scrollView.hasVerticalRuler = showLineNumbers
             scrollView.rulersVisible = showLineNumbers
+        }
+
+        scrollView.syncDocumentGeometry()
+        if let tc = tv.textContainer {
+            tv.layoutManager?.ensureLayout(for: tc)
         }
         scrollView.verticalRulerView?.needsDisplay = true
         tv.needsDisplay = true
@@ -195,6 +246,7 @@ struct MacTextView: NSViewRepresentable {
                 .paragraphStyle: MacWysiwygCodec.baseParagraphStyle(spacingAfter: 2),
             ]
             tv.textStorage?.setAttributedString(NSAttributedString(string: markdown, attributes: rawAttrs))
+            tv.textColor = .labelColor
             tv.typingAttributes = rawAttrs
         } else {
             tv.isRichText = true
@@ -202,6 +254,11 @@ struct MacTextView: NSViewRepresentable {
             tv.textStorage?.setAttributedString(attr)
             tv.typingAttributes = MacWysiwygCodec.bodyAttributes(baseFont: baseFont)
         }
+        if let tc = tv.textContainer {
+            tv.layoutManager?.ensureLayout(for: tc)
+        }
+        tv.sizeToFit()
+        tv.needsDisplay = true
     }
 
     private func applyMatchHighlights(to tv: NSTextView, matches: [NSRange], activeIndex: Int?) {
@@ -243,6 +300,9 @@ struct MacTextView: NSViewRepresentable {
                 : MacWysiwygCodec.markdown(from: tv.attributedString(), baseFontSize: tv.baseFont.pointSize)
             parent.onMarkdownChanged(md)
             parent.onSelectionChange(tv.selectedRange())
+            if let sv = tv.enclosingScrollView as? EditorialTextScrollView {
+                sv.syncDocumentGeometry()
+            }
             tv.enclosingScrollView?.verticalRulerView?.needsDisplay = true
             tv.needsDisplay = true
         }
@@ -272,8 +332,9 @@ struct MacTextView: NSViewRepresentable {
     }
 }
 
-/// Live WYSIWYG `NSTextView` with Retina CoreGraphics circular interactive checkboxes,
-/// pointing-hand hover feedback, soft active-line highlight, and live Markdown shortcuts.
+/// Live WYSIWYG `NSTextView` built explicitly on TextKit 1 with sanitized paste (`⌘V`),
+/// Retina CoreGraphics circular interactive checkboxes, pointing-hand hover feedback,
+/// soft active-line highlight, and live Markdown shortcuts.
 final class ProNotepadNSTextView: NSTextView {
     var baseFont: NSFont = NSFont.systemFont(ofSize: 15)
     var accentColor: NSColor = .controlAccentColor
@@ -281,6 +342,51 @@ final class ProNotepadNSTextView: NSTextView {
     var onDidMutateRichText: ((ProNotepadNSTextView) -> Void)?
     private var hoverTrackingArea: NSTrackingArea?
     private var hoveredCheckboxLocation: Int?
+
+    static func makeTextKit1(frame: NSRect) -> ProNotepadNSTextView {
+        let storage = NSTextStorage()
+        let layoutManager = NSLayoutManager()
+        storage.addLayoutManager(layoutManager)
+        let container = NSTextContainer(size: NSSize(width: max(200, frame.width - 88), height: CGFloat.greatestFiniteMagnitude))
+        container.widthTracksTextView = false
+        layoutManager.addTextContainer(container)
+        return ProNotepadNSTextView(frame: frame, textContainer: container)
+    }
+
+    /// Always sanitize pasted text so dark-mode HTML/RTF (white text, dark backgrounds, foreign fonts)
+    /// NEVER produces invisible white-on-white text in McNotepad.
+    override func paste(_ sender: Any?) {
+        let pb = NSPasteboard.general
+        guard let raw = pb.string(forType: .string) else {
+            super.pasteAsPlainText(sender)
+            return
+        }
+        let normalized = raw
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        if isRawMarkdownMode {
+            let monoFont = NSFont.monospacedSystemFont(ofSize: max(11.5, baseFont.pointSize - 0.5), weight: .regular)
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: monoFont,
+                .foregroundColor: NSColor.labelColor,
+                .paragraphStyle: MacWysiwygCodec.baseParagraphStyle(spacingAfter: 2),
+            ]
+            insertText(NSAttributedString(string: normalized, attributes: attrs), replacementRange: selectedRange())
+        } else {
+            let rich = MacWysiwygCodec.attributedString(fromMarkdown: normalized, baseFont: baseFont, accent: accentColor)
+            insertText(rich, replacementRange: selectedRange())
+            typingAttributes = MacWysiwygCodec.bodyAttributes(baseFont: baseFont)
+        }
+        if let sv = enclosingScrollView as? EditorialTextScrollView {
+            sv.syncDocumentGeometry()
+        }
+        needsDisplay = true
+        onDidMutateRichText?(self)
+    }
+
+    override func pasteAsPlainText(_ sender: Any?) {
+        paste(sender)
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -420,7 +526,6 @@ final class ProNotepadNSTextView: NSTextView {
                         ctx.setFillColor(accentColor.cgColor)
                         ctx.fillEllipse(in: circleRect)
 
-                        // Crisp white vector checkmark
                         ctx.setStrokeColor(NSColor.white.cgColor)
                         ctx.setLineWidth(1.85)
                         ctx.setLineCap(.round)
@@ -821,7 +926,6 @@ final class LineNumberRulerView: NSRulerView {
               let tc = tv.textContainer
         else { return }
 
-        // Seamless canvas background + ultra-faint hairline divider
         NSColor.textBackgroundColor.setFill()
         rect.fill()
 
