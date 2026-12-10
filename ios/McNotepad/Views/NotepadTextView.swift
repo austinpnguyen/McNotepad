@@ -157,10 +157,11 @@ final class NotepadEditorController: ObservableObject {
     }
 }
 
-/// True single-pane Live WYSIWYG `UITextView` for iPhone!
+/// True single-pane Live WYSIWYG `UITextView` for iPhone (with 1-tap raw Markdown Source toggle!).
 struct NotepadTextView: UIViewRepresentable {
     let tabID: UUID
     @Binding var text: String
+    let isRawMarkdownMode: Bool
     let font: UIFont
     let wordWrap: Bool
     let autoIndent: Bool
@@ -190,8 +191,7 @@ struct NotepadTextView: UIViewRepresentable {
         tv.smartDashesType = .no
         tv.smartInsertDeleteType = .no
         tv.autocapitalizationType = .sentences
-        tv.attributedText = iOSWysiwygCodec.attributedString(fromMarkdown: text, baseFont: font)
-        tv.typingAttributes = iOSWysiwygCodec.bodyAttributes(baseFont: font)
+        applyContent(to: tv, markdown: text, font: font, rawMode: isRawMarkdownMode)
 
         if showKeyboardToolbar {
             tv.inputAccessoryView = context.coordinator.accessoryToolbar
@@ -210,6 +210,7 @@ struct NotepadTextView: UIViewRepresentable {
         }
         context.coordinator.lastTabID = tabID
         context.coordinator.lastFont = font
+        context.coordinator.lastRawMode = isRawMarkdownMode
         context.coordinator.lastSyncedMarkdown = text
         return tv
     }
@@ -221,13 +222,13 @@ struct NotepadTextView: UIViewRepresentable {
 
         let switchedTab = context.coordinator.lastTabID != tabID
         let fontChanged = context.coordinator.lastFont != font
+        let modeChanged = context.coordinator.lastRawMode != isRawMarkdownMode
         let externalTextChanged = text != context.coordinator.lastSyncedMarkdown
 
-        if (switchedTab || fontChanged || externalTextChanged) && tv.markedTextRange == nil {
+        if (switchedTab || fontChanged || modeChanged || externalTextChanged) && tv.markedTextRange == nil {
             let savedSel = tv.selectedRange
             context.coordinator.isProgrammaticUpdate = true
-            tv.attributedText = iOSWysiwygCodec.attributedString(fromMarkdown: text, baseFont: font)
-            tv.typingAttributes = iOSWysiwygCodec.bodyAttributes(baseFont: font)
+            applyContent(to: tv, markdown: text, font: font, rawMode: isRawMarkdownMode)
             let newLen = (tv.text as NSString?)?.length ?? 0
             tv.selectedRange = NSRange(location: min(savedSel.location, newLen), length: 0)
             if switchedTab {
@@ -235,6 +236,7 @@ struct NotepadTextView: UIViewRepresentable {
             }
             context.coordinator.lastTabID = tabID
             context.coordinator.lastFont = font
+            context.coordinator.lastRawMode = isRawMarkdownMode
             context.coordinator.lastSyncedMarkdown = text
             context.coordinator.isProgrammaticUpdate = false
         }
@@ -272,10 +274,29 @@ struct NotepadTextView: UIViewRepresentable {
         }
     }
 
+    private func applyContent(to tv: UITextView, markdown: String, font: UIFont, rawMode: Bool) {
+        if rawMode {
+            tv.allowsEditingTextAttributes = false
+            let mono = UIFont.monospacedSystemFont(ofSize: max(12, font.pointSize - 1), weight: .regular)
+            let rawAttrs: [NSAttributedString.Key: Any] = [
+                .font: mono,
+                .foregroundColor: UIColor.label,
+                .paragraphStyle: iOSWysiwygCodec.paragraphStyle(),
+            ]
+            tv.attributedText = NSAttributedString(string: markdown, attributes: rawAttrs)
+            tv.typingAttributes = rawAttrs
+        } else {
+            tv.allowsEditingTextAttributes = true
+            tv.attributedText = iOSWysiwygCodec.attributedString(fromMarkdown: markdown, baseFont: font)
+            tv.typingAttributes = iOSWysiwygCodec.bodyAttributes(baseFont: font)
+        }
+    }
+
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: NotepadTextView
         var lastTabID: UUID?
         var lastFont: UIFont = UIFont.systemFont(ofSize: 16)
+        var lastRawMode: Bool = false
         var lastSyncedMarkdown: String = ""
         var isProgrammaticUpdate = false
         private var lastHighlightSignature: Int = 0
@@ -287,7 +308,9 @@ struct NotepadTextView: UIViewRepresentable {
 
         func syncMarkdownFrom(_ tv: UITextView) {
             guard !isProgrammaticUpdate else { return }
-            let md = iOSWysiwygCodec.markdown(from: tv.attributedText, baseFontSize: parent.font.pointSize)
+            let md = parent.isRawMarkdownMode
+                ? (tv.text ?? "")
+                : iOSWysiwygCodec.markdown(from: tv.attributedText, baseFontSize: parent.font.pointSize)
             lastSyncedMarkdown = md
             if parent.text != md {
                 parent.text = md
@@ -307,7 +330,9 @@ struct NotepadTextView: UIViewRepresentable {
 
         func textViewDidChange(_ textView: UITextView) {
             guard !isProgrammaticUpdate else { return }
-            handleLiveShortcuts(in: textView)
+            if !parent.isRawMarkdownMode {
+                handleLiveShortcuts(in: textView)
+            }
             syncMarkdownFrom(textView)
         }
 

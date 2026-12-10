@@ -143,6 +143,7 @@ final class MacDocumentStore: ObservableObject {
     @Published var tabs: [MacNoteTab] = []
     @Published var activeTabID: UUID?
     @Published var settings: MacAppSettings = MacAppSettings()
+    @Published var isRawMarkdownMode: Bool = false
     @Published var externalRevision: Int = 0
     @Published var showFindBar: Bool = false
     @Published var showReplaceRow: Bool = false

@@ -17,6 +17,7 @@ struct MacMainView: View {
                         tabID: tab.id,
                         markdownText: tab.content,
                         externalRevision: store.externalRevision,
+                        isRawMarkdownMode: store.isRawMarkdownMode,
                         font: store.settings.font.nsFont(size: store.settings.effectiveFontSize),
                         wordWrap: store.settings.wordWrap,
                         showLineNumbers: store.settings.showLineNumbers,
@@ -139,6 +140,18 @@ struct MacMainView: View {
             }
 
             ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    withAnimation(.snappy(duration: 0.14)) {
+                        store.isRawMarkdownMode.toggle()
+                    }
+                } label: {
+                    Label(
+                        store.isRawMarkdownMode ? "Formatted" : "Markdown",
+                        systemImage: store.isRawMarkdownMode ? "doc.richtext" : "chevron.left.forwardslash.chevron.right"
+                    )
+                }
+                .help(store.isRawMarkdownMode ? "Switch to Live WYSIWYG Preview (⇧⌘M)" : "View / Edit Raw Markdown Source (⇧⌘M)")
+
                 Button {
                     withAnimation(.snappy(duration: 0.16)) {
                         store.showFindBar.toggle()

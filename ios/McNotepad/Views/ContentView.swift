@@ -9,7 +9,7 @@ struct ContentView: View {
     @State private var showSettings = false
     @State private var showSearchAll = false
     @State private var showTagPopup = false
-    @State private var isPreviewingMarkdown = false
+    @State private var isRawMarkdownMode = false
     @State private var showGoToLine = false
     @State private var goToLineText = ""
     @State private var renameTarget: NoteTab?
@@ -74,6 +74,7 @@ struct ContentView: View {
                     NotepadTextView(
                         tabID: tab.id,
                         text: contentBinding,
+                        isRawMarkdownMode: isRawMarkdownMode,
                         font: store.settings.font.uiFont(size: store.settings.effectiveFontSize),
                         wordWrap: store.settings.wordWrap,
                         autoIndent: store.settings.autoIndent,
@@ -277,6 +278,24 @@ struct ContentView: View {
                 .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 7))
                 .buttonStyle(.plain)
             }
+
+            // 1-tap toggle between Live WYSIWYG (Preview) & Raw Markdown Code (`</>`)
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                withAnimation(.easeInOut(duration: 0.14)) {
+                    isRawMarkdownMode.toggle()
+                }
+            } label: {
+                Image(systemName: isRawMarkdownMode ? "doc.richtext" : "chevron.left.forwardslash.chevron.right")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(isRawMarkdownMode ? Color.accentColor : Color.primary)
+                    .frame(width: 28, height: 28)
+                    .background(
+                        isRawMarkdownMode ? Color.accentColor.opacity(0.14) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 7)
+                    )
+            }
+            .buttonStyle(.plain)
 
             // Tag / Template snippet pop-up button
             Button {

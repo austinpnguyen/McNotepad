@@ -148,6 +148,8 @@ struct McNotepadMacApp: App {
                 Button("Restore Default Zoom") { store.settings.resetZoom(); store.saveSettings() }
                     .keyboardShortcut("0", modifiers: .command)
                 Divider()
+                Toggle("Markdown Source View", isOn: $store.isRawMarkdownMode)
+                    .keyboardShortcut("m", modifiers: [.command, .shift])
                 Toggle("Status Bar (Ln, Col)", isOn: $store.settings.showStatusBar)
                     .keyboardShortcut("b", modifiers: [.command, .shift])
                 Toggle("Line Numbers", isOn: $store.settings.showLineNumbers)

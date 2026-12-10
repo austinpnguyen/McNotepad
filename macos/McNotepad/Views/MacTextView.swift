@@ -10,6 +10,7 @@ struct MacTextView: NSViewRepresentable {
     let tabID: UUID
     let markdownText: String
     let externalRevision: Int
+    let isRawMarkdownMode: Bool
     let font: NSFont
     let wordWrap: Bool
     let showLineNumbers: Bool
@@ -58,13 +59,12 @@ struct MacTextView: NSViewRepresentable {
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = !wordWrap
         textView.baseFont = font
+        textView.isRawMarkdownMode = isRawMarkdownMode
         textView.onDidMutateRichText = { [weak coord = context.coordinator] tv in
             coord?.syncMarkdownFromTextView(tv)
         }
 
-        let attr = MacWysiwygCodec.attributedString(fromMarkdown: markdownText, baseFont: font)
-        textView.textStorage?.setAttributedString(attr)
-        textView.typingAttributes = MacWysiwygCodec.bodyAttributes(baseFont: font)
+        applyDocumentContent(to: textView, markdown: markdownText, baseFont: font, rawMode: isRawMarkdownMode)
 
         scrollView.documentView = textView
 
@@ -75,6 +75,7 @@ struct MacTextView: NSViewRepresentable {
 
         context.coordinator.lastTabID = tabID
         context.coordinator.lastFont = font
+        context.coordinator.lastRawMode = isRawMarkdownMode
         context.coordinator.lastExternalRevision = externalRevision
         DispatchQueue.main.async {
             onTextViewReady(textView)
@@ -86,21 +87,26 @@ struct MacTextView: NSViewRepresentable {
         context.coordinator.parent = self
         guard let tv = scrollView.documentView as? ProNotepadNSTextView else { return }
         tv.baseFont = font
+        tv.isRawMarkdownMode = isRawMarkdownMode
 
         let switchedTab = context.coordinator.lastTabID != tabID
         let fontChanged = context.coordinator.lastFont != font
+        let modeChanged = context.coordinator.lastRawMode != isRawMarkdownMode
         let externalChanged = context.coordinator.lastExternalRevision != externalRevision
 
-        if switchedTab || fontChanged || externalChanged {
+        if switchedTab || fontChanged || modeChanged || externalChanged {
             let savedSel = tv.selectedRange()
-            let mdSource = switchedTab || externalChanged
-                ? markdownText
-                : MacWysiwygCodec.markdown(from: tv.attributedString(), baseFontSize: context.coordinator.lastFont.pointSize)
+            let mdSource: String
+            if switchedTab || externalChanged || modeChanged {
+                mdSource = markdownText
+            } else if context.coordinator.lastRawMode {
+                mdSource = tv.string
+            } else {
+                mdSource = MacWysiwygCodec.markdown(from: tv.attributedString(), baseFontSize: context.coordinator.lastFont.pointSize)
+            }
 
             context.coordinator.isProgrammaticUpdate = true
-            let attr = MacWysiwygCodec.attributedString(fromMarkdown: mdSource, baseFont: font)
-            tv.textStorage?.setAttributedString(attr)
-            tv.typingAttributes = MacWysiwygCodec.bodyAttributes(baseFont: font)
+            applyDocumentContent(to: tv, markdown: mdSource, baseFont: font, rawMode: isRawMarkdownMode)
             let maxLen = (tv.string as NSString).length
             tv.setSelectedRange(NSRange(location: min(savedSel.location, maxLen), length: 0))
             if switchedTab {
@@ -109,6 +115,7 @@ struct MacTextView: NSViewRepresentable {
             context.coordinator.isProgrammaticUpdate = false
             context.coordinator.lastTabID = tabID
             context.coordinator.lastFont = font
+            context.coordinator.lastRawMode = isRawMarkdownMode
             context.coordinator.lastExternalRevision = externalRevision
         }
 
@@ -144,6 +151,25 @@ struct MacTextView: NSViewRepresentable {
         onTextViewReady(tv)
     }
 
+    private func applyDocumentContent(to tv: ProNotepadNSTextView, markdown: String, baseFont: NSFont, rawMode: Bool) {
+        if rawMode {
+            tv.isRichText = false
+            let monoFont = NSFont.monospacedSystemFont(ofSize: max(11, baseFont.pointSize - 0.5), weight: .regular)
+            let rawAttrs: [NSAttributedString.Key: Any] = [
+                .font: monoFont,
+                .foregroundColor: NSColor.labelColor,
+                .paragraphStyle: MacWysiwygCodec.baseParagraphStyle(),
+            ]
+            tv.textStorage?.setAttributedString(NSAttributedString(string: markdown, attributes: rawAttrs))
+            tv.typingAttributes = rawAttrs
+        } else {
+            tv.isRichText = true
+            let attr = MacWysiwygCodec.attributedString(fromMarkdown: markdown, baseFont: baseFont)
+            tv.textStorage?.setAttributedString(attr)
+            tv.typingAttributes = MacWysiwygCodec.bodyAttributes(baseFont: baseFont)
+        }
+    }
+
     private func applyMatchHighlights(to tv: NSTextView, matches: [NSRange], activeIndex: Int?) {
         guard let lm = tv.layoutManager, let storage = tv.textStorage else { return }
         let fullRange = NSRange(location: 0, length: storage.length)
@@ -167,6 +193,7 @@ struct MacTextView: NSViewRepresentable {
         var parent: MacTextView
         var lastTabID: UUID?
         var lastFont: NSFont = NSFont.systemFont(ofSize: 15)
+        var lastRawMode: Bool = false
         var lastExternalRevision: Int = 0
         var isProgrammaticUpdate = false
 
@@ -176,7 +203,9 @@ struct MacTextView: NSViewRepresentable {
 
         func syncMarkdownFromTextView(_ tv: ProNotepadNSTextView) {
             guard !isProgrammaticUpdate else { return }
-            let md = MacWysiwygCodec.markdown(from: tv.attributedString(), baseFontSize: tv.baseFont.pointSize)
+            let md = tv.isRawMarkdownMode
+                ? tv.string
+                : MacWysiwygCodec.markdown(from: tv.attributedString(), baseFontSize: tv.baseFont.pointSize)
             parent.onMarkdownChanged(md)
             parent.onSelectionChange(tv.selectedRange())
             tv.enclosingScrollView?.verticalRulerView?.needsDisplay = true
@@ -185,7 +214,9 @@ struct MacTextView: NSViewRepresentable {
 
         func textDidChange(_ notification: Notification) {
             guard let tv = notification.object as? ProNotepadNSTextView, !isProgrammaticUpdate else { return }
-            tv.handleLiveMarkdownShortcutsIfNeeded()
+            if !tv.isRawMarkdownMode {
+                tv.handleLiveMarkdownShortcutsIfNeeded()
+            }
             syncMarkdownFromTextView(tv)
         }
 
@@ -198,7 +229,7 @@ struct MacTextView: NSViewRepresentable {
 
         func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
             guard let tv = textView as? ProNotepadNSTextView else { return false }
-            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+            if !tv.isRawMarkdownMode && commandSelector == #selector(NSResponder.insertNewline(_:)) {
                 return tv.handleSmartReturn(autoIndent: parent.autoIndent)
             }
             return false
@@ -210,6 +241,7 @@ struct MacTextView: NSViewRepresentable {
 /// subtle active-line highlight, live Markdown shortcuts (`# `, `## `, `- `, `[] `), and rich formatting.
 final class ProNotepadNSTextView: NSTextView {
     var baseFont: NSFont = NSFont.systemFont(ofSize: 15)
+    var isRawMarkdownMode: Bool = false
     var onDidMutateRichText: ((ProNotepadNSTextView) -> Void)?
     private var hoverTrackingArea: NSTrackingArea?
 
