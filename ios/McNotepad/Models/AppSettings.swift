@@ -45,33 +45,27 @@ enum EditorFontOption: String, Codable, CaseIterable, Identifiable {
 }
 
 enum LeftRailMode: String, Codable, CaseIterable, Identifiable {
-    case rail = "Compact Rail"
-    case expanded = "Expanded List"
-    case hidden = "Focus Mode"
+    case rail = "Visible (Left Rail)"
+    case hidden = "Hidden (Full Screen)"
 
     var id: String { rawValue }
 
     var width: CGFloat {
         switch self {
-        case .rail: return 118
-        case .expanded: return 240
+        case .rail: return 114
         case .hidden: return 0
         }
     }
 
-    var next: LeftRailMode {
-        switch self {
-        case .rail: return .expanded
-        case .expanded: return .hidden
-        case .hidden: return .rail
-        }
+    var toggled: LeftRailMode {
+        self == .rail ? .hidden : .rail
     }
 }
 
 struct AppSettings: Codable, Equatable {
     var theme: AppThemeOption = .system
-    var font: EditorFontOption = .sfMono
-    var fontSize: Double = 15
+    var font: EditorFontOption = .sfPro
+    var fontSize: Double = 16
     var zoomPercent: Int = 100
     var wordWrap: Bool = true
     var showStatusBar: Bool = true

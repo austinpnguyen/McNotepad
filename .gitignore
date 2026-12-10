@@ -8,12 +8,16 @@
 *.dmg
 *.icns
 
-# Xcode / iOS build outputs & local signing (NEVER commit personal Team IDs or UDIDs)
+# Xcode / iOS & macOS native build outputs & local signing (NEVER commit personal Team IDs or UDIDs)
 ios/build/
 ios/DerivedData/
 ios/*.xcodeproj/
 ios/*.xcworkspace/
 ios/LocalSigning.xcconfig
+macos/build/
+macos/DerivedData/
+macos/*.xcodeproj/
+macos/*.xcworkspace/
 *.xcuserstate
 *.xcuserdatad
 *.mobileprovision

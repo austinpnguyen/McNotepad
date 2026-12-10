@@ -6,8 +6,8 @@ Fast, lightweight, open-source **Windows 11 Notepad** for **macOS** (written in 
 
 ## Features
 
-### macOS App (`crates/mcnotepad-mac`, Rust + wgpu/Metal)
-Built in pure Rust with a **Ropey** rope buffer and **viewport-virtualized GPU rendering** for instant startup, minimal RAM, and 120 FPS scrolling even on multi-megabyte files.
+### macOS App (`macos/McNotepad` + `crates/mcnotepad-ffi`, Native SwiftUI/AppKit + Rust Core)
+Combines a **100% native Apple macOS interface** (CoreText `NSTextView`, Liquid Glass / frosted `.bar` materials, SF Symbols, 120Hz ProMotion scrolling, native macOS Top Menu Bar, native `Settings` window & Print sheet) with our compiled **Rust static library (`libmcnotepad_ffi.a`)** powering encoding detection/conversion, regex Find & Replace, and Markdown formatting.
 
 - **Multi-Tab Interface**: Unified macOS titlebar + Windows 11 rounded tabs, `+` new tab, `×` / middle-click close, unsaved indicator dot, `⌘⇧T` reopen recently closed tab, `⌘1`–`⌘9` and `⌃Tab` tab switching.
 - **Native macOS Typography**: Loads Apple **SF Pro** for UI chrome and **SF Mono** (+ true Bold/Italic variants, Menlo, New York, or any installed system font) for the editor.

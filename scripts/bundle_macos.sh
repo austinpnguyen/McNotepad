@@ -4,17 +4,26 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 
-echo "Building McNotepad (release)..."
-cargo build --release --bin McNotepad
+echo "1/3 Building Rust core static library (mcnotepad-ffi)..."
+cargo build --release -p mcnotepad-ffi
 
+echo "2/3 Generating & building native Apple macOS app (SwiftUI + AppKit + Rust FFI)..."
+cd "$ROOT_DIR/macos"
+xcodegen generate
+xcodebuild \
+    -project McNotepadMac.xcodeproj \
+    -scheme McNotepad \
+    -configuration Release \
+    -derivedDataPath "$ROOT_DIR/macos/DerivedData" \
+    build | tail -n 15
+
+echo "3/3 Packaging dist/McNotepad.app..."
 APP_DIR="$ROOT_DIR/dist/McNotepad.app"
 rm -rf "$APP_DIR"
-mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
+mkdir -p "$ROOT_DIR/dist"
+cp -R "$ROOT_DIR/macos/DerivedData/Build/Products/Release/McNotepad.app" "$APP_DIR"
 
-cp "$ROOT_DIR/target/release/McNotepad" "$APP_DIR/Contents/MacOS/McNotepad"
-chmod +x "$APP_DIR/Contents/MacOS/McNotepad"
-
-# Generate .icns from the shared 1024x1024 PNG icon if present
+# Generate crisp .icns from the shared 1024x1024 app icon
 ICON_PNG="$ROOT_DIR/ios/McNotepad/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
 if [[ -f "$ICON_PNG" ]] && command -v iconutil >/dev/null 2>&1; then
     ICONSET="$ROOT_DIR/dist/McNotepad.iconset"
@@ -29,54 +38,6 @@ if [[ -f "$ICON_PNG" ]] && command -v iconutil >/dev/null 2>&1; then
     rm -rf "$ICONSET"
 fi
 
-cat > "$APP_DIR/Contents/Info.plist" <<'EOF'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>CFBundleDevelopmentRegion</key>
-    <string>en</string>
-    <key>CFBundleDisplayName</key>
-    <string>McNotepad</string>
-    <key>CFBundleExecutable</key>
-    <string>McNotepad</string>
-    <key>CFBundleIconFile</key>
-    <string>AppIcon</string>
-    <key>CFBundleIdentifier</key>
-    <string>com.mcnotepad.mac</string>
-    <key>CFBundleInfoDictionaryVersion</key>
-    <string>6.0</string>
-    <key>CFBundleName</key>
-    <string>McNotepad</string>
-    <key>CFBundlePackageType</key>
-    <string>APPL</string>
-    <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
-    <key>CFBundleVersion</key>
-    <string>1</string>
-    <key>LSMinimumSystemVersion</key>
-    <string>13.0</string>
-    <key>NSHighResolutionCapable</key>
-    <true/>
-    <key>CFBundleDocumentTypes</key>
-    <array>
-        <dict>
-            <key>CFBundleTypeName</key>
-            <string>Plain Text Document</string>
-            <key>CFBundleTypeRole</key>
-            <string>Editor</string>
-            <key>LSHandlerRank</key>
-            <string>Alternate</string>
-            <key>LSItemContentTypes</key>
-            <array>
-                <string>public.plain-text</string>
-                <string>public.text</string>
-                <string>net.daringfireball.markdown</string>
-            </array>
-        </dict>
-    </array>
-</dict>
-</plist>
-EOF
+codesign --force --deep --sign - "$APP_DIR" 2>/dev/null || true
 
-echo "Bundled successfully at: $APP_DIR"
+echo "Bundled native macOS app at: $APP_DIR"

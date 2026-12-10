@@ -7,6 +7,7 @@ struct ContentView: View {
     @StateObject private var editorController = NotepadEditorController()
     @State private var findState = FindReplaceState()
     @State private var showSettings = false
+    @State private var showSearchAll = false
     @State private var showTagPopup = false
     @State private var isPreviewingMarkdown = false
     @State private var showGoToLine = false
@@ -23,6 +24,7 @@ struct ContentView: View {
                 LeftTabRailView(
                     store: store,
                     onOpenSettings: { showSettings = true },
+                    onOpenSearchAll: { showSearchAll = true },
                     onRenameRequest: { tab in
                         renameTarget = tab
                         renameText = tab.customTitle ?? tab.displayTitle
@@ -166,6 +168,9 @@ struct ContentView: View {
         .sheet(isPresented: $showSettings) {
             SettingsSheetView(store: store)
         }
+        .sheet(isPresented: $showSearchAll) {
+            SearchAllNotesSheet(store: store)
+        }
         .sheet(isPresented: $showTagPopup) {
             TagSnippetSheet { snippet in
                 isPreviewingMarkdown = false
@@ -230,17 +235,18 @@ struct ContentView: View {
 
     private var topToolbar: some View {
         HStack(spacing: 10) {
-            // Cycles Left Tab Rail: Compact Rail -> Expanded List -> Focus Mode
+            // 1-tap toggle Left Tab Rail: Visible <-> Hidden (never squashes your note!)
             Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-                    store.railMode = store.railMode.next
+                    store.railMode = store.railMode.toggled
                 }
             } label: {
-                Image(systemName: sidebarIconName)
+                Image(systemName: store.railMode == .hidden ? "sidebar.left" : "sidebar.leading")
                     .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(store.railMode == .hidden ? Color.accentColor : Color.primary)
                     .frame(width: 30, height: 30)
-                    .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 7))
+                    .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 8))
             }
             .buttonStyle(.plain)
 
@@ -403,14 +409,6 @@ struct ContentView: View {
         }
     }
 
-    private var sidebarIconName: String {
-        switch store.railMode {
-        case .rail: return "sidebar.left"
-        case .expanded: return "sidebar.leading"
-        case .hidden: return "sidebar.squares.left"
-        }
-    }
-
     private func recomputeFind() {
         guard let text = store.activeTab?.content else { return }
         findState.recomputeMatches(in: text)
@@ -512,4 +510,51 @@ private struct ActivityShareSheet: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
+
+private struct SearchAllNotesSheet: View {
+    @ObservedObject var store: NoteStore
+    @State private var query = ""
+    @Environment(\.dismiss) private var dismiss
+
+    private var filtered: [NoteTab] {
+        let active = store.tabs.filter { !$0.isTrashed }
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if q.isEmpty { return active }
+        return active.filter {
+            $0.displayTitle.localizedCaseInsensitiveContains(q)
+                || $0.content.localizedCaseInsensitiveContains(q)
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List(filtered) { tab in
+                Button {
+                    store.selectTab(tab.id)
+                    dismiss()
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(tab.displayTitle)
+                            .font(.headline)
+                            .foregroundStyle(.primary)
+                        Text(tab.previewSnippet)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+            .searchable(text: $query, prompt: "Search all notes...")
+            .navigationTitle("All Notes")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                        .fontWeight(.semibold)
+                }
+            }
+        }
+    }
 }

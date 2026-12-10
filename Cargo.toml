@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/mcnotepad-core",
+    "crates/mcnotepad-ffi",
     "crates/mcnotepad-mac",
 ]
 

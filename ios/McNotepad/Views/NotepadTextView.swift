@@ -160,7 +160,7 @@ struct NotepadTextView: UIViewRepresentable {
         tv.font = font
         tv.alwaysBounceVertical = true
         tv.keyboardDismissMode = .interactive
-        tv.textContainerInset = UIEdgeInsets(top: 12, left: 10, bottom: 28, right: 10)
+        tv.textContainerInset = UIEdgeInsets(top: 16, left: 16, bottom: 32, right: 16)
         tv.smartQuotesType = .no
         tv.smartDashesType = .no
         tv.smartInsertDeleteType = .no
