@@ -6,6 +6,7 @@ final class NotepadEditorController: ObservableObject {
     @Published var selectedRange: NSRange = NSRange(location: 0, length: 0)
     @Published var canUndo: Bool = false
     @Published var canRedo: Bool = false
+    @Published var isEditing: Bool = false
 
     func refreshUndoState() {
         canUndo = textView?.undoManager?.canUndo ?? false
@@ -127,6 +128,8 @@ final class NotepadEditorController: ObservableObject {
 
     func dismissKeyboard() {
         textView?.resignFirstResponder()
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        isEditing = false
     }
 }
 
@@ -142,6 +145,7 @@ struct NotepadTextView: UIViewRepresentable {
     let activeMatchIndex: Int?
     @ObservedObject var controller: NotepadEditorController
     let onFindTapped: () -> Void
+    let onTagPopupTapped: () -> Void
     let onSelectionChanged: (NSRange) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -246,6 +250,18 @@ struct NotepadTextView: UIViewRepresentable {
             self.parent = parent
         }
 
+        func textViewDidBeginEditing(_ textView: UITextView) {
+            DispatchQueue.main.async {
+                self.parent.controller.isEditing = true
+            }
+        }
+
+        func textViewDidEndEditing(_ textView: UITextView) {
+            DispatchQueue.main.async {
+                self.parent.controller.isEditing = false
+            }
+        }
+
         func textViewDidChange(_ textView: UITextView) {
             let updated = textView.text ?? ""
             if parent.text != updated {
@@ -330,6 +346,12 @@ struct NotepadTextView: UIViewRepresentable {
             bar.barStyle = .default
             bar.isTranslucent = true
 
+            let tagBtn = UIBarButtonItem(
+                image: UIImage(systemName: "tag"),
+                style: .plain,
+                target: self,
+                action: #selector(handleTagPopup)
+            )
             let boldBtn = UIBarButtonItem(
                 image: UIImage(systemName: "bold"),
                 style: .plain,
@@ -354,18 +376,6 @@ struct NotepadTextView: UIViewRepresentable {
                 target: self,
                 action: #selector(handleChecklist)
             )
-            let bulletBtn = UIBarButtonItem(
-                image: UIImage(systemName: "list.bullet"),
-                style: .plain,
-                target: self,
-                action: #selector(handleBullet)
-            )
-            let timeBtn = UIBarButtonItem(
-                image: UIImage(systemName: "clock"),
-                style: .plain,
-                target: self,
-                action: #selector(handleTimestamp)
-            )
             let undoBtn = UIBarButtonItem(
                 image: UIImage(systemName: "arrow.uturn.backward"),
                 style: .plain,
@@ -378,34 +388,26 @@ struct NotepadTextView: UIViewRepresentable {
                 target: self,
                 action: #selector(handleRedo)
             )
-            let findBtn = UIBarButtonItem(
-                image: UIImage(systemName: "magnifyingglass"),
-                style: .plain,
-                target: self,
-                action: #selector(handleFind)
-            )
             let flex = UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil)
             let doneBtn = UIBarButtonItem(
-                image: UIImage(systemName: "keyboard.chevron.compact.down"),
-                style: .plain,
+                title: "Done",
+                style: .done,
                 target: self,
                 action: #selector(handleDismiss)
             )
 
-            bar.items = [boldBtn, italicBtn, headingBtn, checkBtn, bulletBtn, timeBtn, flex, undoBtn, redoBtn, findBtn, doneBtn]
+            bar.items = [tagBtn, boldBtn, italicBtn, headingBtn, checkBtn, flex, undoBtn, redoBtn, doneBtn]
             bar.sizeToFit()
             return bar
         }
 
+        @objc private func handleTagPopup() { parent.onTagPopupTapped() }
         @objc private func handleBold() { parent.controller.toggleWrapSelection(marker: "**", placeholder: "bold") }
         @objc private func handleItalic() { parent.controller.toggleWrapSelection(marker: "*", placeholder: "italic") }
         @objc private func handleHeading() { parent.controller.cycleHeadingOnCurrentLine() }
         @objc private func handleChecklist() { parent.controller.toggleChecklistOnCurrentLine() }
-        @objc private func handleBullet() { parent.controller.insertText("- ") }
-        @objc private func handleTimestamp() { parent.controller.insertText(NoteTab.currentTimestampString()) }
         @objc private func handleUndo() { parent.controller.undo() }
         @objc private func handleRedo() { parent.controller.redo() }
-        @objc private func handleFind() { parent.onFindTapped() }
         @objc private func handleDismiss() { parent.controller.dismissKeyboard() }
     }
 }

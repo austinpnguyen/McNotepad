@@ -214,11 +214,15 @@ fn clear_formatting(buffer: &mut TextBuffer) {
         (sel.start(), sel.end())
     };
     let raw = buffer.rope().slice(start..end).to_string();
-    let cleaned: Vec<String> = raw
+
+    // First strip single-line AND multi-line Markdown links `[label\n...](url)` -> `label\n...`
+    let unlinked = strip_markdown_links(&raw);
+
+    let cleaned: Vec<String> = unlinked
         .split('\n')
         .map(|line| {
             let mut s = strip_heading_prefix(line).to_owned();
-            for prefix in ["- [ ] ", "- [x] ", "- [X] ", "- ", "* "] {
+            for prefix in ["- [ ] ", "- [x] ", "- [X] ", "- ", "* ", "> "] {
                 if let Some(rest) = s.strip_prefix(prefix) {
                     s = rest.to_owned();
                     break;
@@ -229,10 +233,12 @@ fn clear_formatting(buffer: &mut TextBuffer) {
             if digits > 0 && s[digits..].starts_with(". ") {
                 s = s[digits + 2..].to_owned();
             }
-            // Unwrap Markdown links `[label](url)` -> `label`
-            s = strip_markdown_links(&s);
-            s = s.replace("**", "").replace("__", "").replace('`', "");
-            s = s.replace('*', "");
+            s = s
+                .replace("**", "")
+                .replace("__", "")
+                .replace("~~", "")
+                .replace('`', "")
+                .replace('*', "");
             s
         })
         .collect();

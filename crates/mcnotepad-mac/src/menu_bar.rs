@@ -11,7 +11,9 @@ pub enum MenuAction {
     NewICloudTab,
     NewWindow,
     Open,
+    #[allow(dead_code)]
     OpenRecent(PathBuf),
+    #[allow(dead_code)]
     ClearRecent,
     Save,
     SaveAs,
@@ -19,6 +21,7 @@ pub enum MenuAction {
     Print,
     CloseTab,
     CloseWindow,
+    #[allow(dead_code)]
     Exit,
     Undo,
     Redo,
@@ -42,19 +45,24 @@ pub enum MenuAction {
     ToggleWordWrap,
     ToggleLineNumbers,
     ToggleFormatting,
+    ToggleMarkdownPreview,
+    OpenInsertLink,
+    InsertSnippet(String),
     Format(FormatAction),
     SyncICloudNow,
     OpenICloudFolder,
     ToggleICloudSync,
+    #[allow(dead_code)]
     CycleTheme,
 }
 
-pub fn show_menu_bar(
+/// Clean Apple-native in-window formatting & workspace toolbar.
+/// All app menus (`McNotepad | File | Edit | Format | View | Window`) live in the native macOS
+/// top system menu bar (`native_menu.rs`).
+pub fn show_toolbar(
     ui: &mut egui::Ui,
     settings: &AppSettings,
-    can_undo: bool,
-    can_redo: bool,
-    has_selection: bool,
+    preview_md: bool,
     icloud_available: bool,
     icloud_synced_count: usize,
     palette: &Palette,
@@ -65,8 +73,8 @@ pub fn show_menu_bar(
         .fill(palette.menu_bar_bg)
         .stroke(Stroke::new(1.0, palette.subtle_border))
         .inner_margin(egui::Margin {
-            left: 12,
-            right: 12,
+            left: 14,
+            right: 14,
             top: 4,
             bottom: 4,
         });
@@ -77,223 +85,17 @@ pub fn show_menu_bar(
         ui.style_mut().visuals.widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
         ui.style_mut().visuals.widgets.inactive.bg_stroke = Stroke::NONE;
 
-        egui::MenuBar::new().ui(ui, |ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(4.0, 2.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(4.0, 0.0);
 
-            ui.menu_button(
-                RichText::new("File")
-                    .font(FontId::proportional(13.0))
-                    .color(palette.text_primary),
-                |ui| {
-                    ui.set_min_width(240.0);
-                    if menu_item(ui, "New tab", "⌘T", true, palette) {
-                        action = MenuAction::NewTab;
-                        ui.close();
-                    }
-                    if icloud_available && menu_item(ui, "New iCloud note", "⇧⌘I", true, palette) {
-                        action = MenuAction::NewICloudTab;
-                        ui.close();
-                    }
-                    if menu_item(ui, "New window", "⇧⌘N", true, palette) {
-                        action = MenuAction::NewWindow;
-                        ui.close();
-                    }
-                    if menu_item(ui, "Open", "⌘O", true, palette) {
-                        action = MenuAction::Open;
-                        ui.close();
-                    }
-                    ui.menu_button("Recent", |ui| {
-                        ui.set_min_width(240.0);
-                        if settings.recent_files.is_empty() {
-                            ui.add_enabled(false, Button::new("No recent files").frame(false));
-                        } else {
-                            for path in &settings.recent_files {
-                                let label = path
-                                    .file_name()
-                                    .and_then(|n| n.to_str())
-                                    .unwrap_or("File");
-                                if ui
-                                    .button(label)
-                                    .on_hover_text(path.display().to_string())
-                                    .clicked()
-                                {
-                                    action = MenuAction::OpenRecent(path.clone());
-                                    ui.close();
-                                }
-                            }
-                            ui.separator();
-                            if ui.button("Clear recent list").clicked() {
-                                action = MenuAction::ClearRecent;
-                                ui.close();
-                            }
-                        }
-                    });
-                    if menu_item(ui, "Save", "⌘S", true, palette) {
-                        action = MenuAction::Save;
-                        ui.close();
-                    }
-                    if menu_item(ui, "Save as", "⇧⌘S", true, palette) {
-                        action = MenuAction::SaveAs;
-                        ui.close();
-                    }
-                    if menu_item(ui, "Save all", "⌥⌘S", true, palette) {
-                        action = MenuAction::SaveAll;
-                        ui.close();
-                    }
-                    ui.separator();
-                    if menu_item(ui, "Print", "⌘P", true, palette) {
-                        action = MenuAction::Print;
-                        ui.close();
-                    }
-                    ui.separator();
-                    if menu_item(ui, "Close tab", "⌘W", true, palette) {
-                        action = MenuAction::CloseTab;
-                        ui.close();
-                    }
-                    if menu_item(ui, "Close window", "⇧⌘W", true, palette) {
-                        action = MenuAction::CloseWindow;
-                        ui.close();
-                    }
-                    if menu_item(ui, "Exit", "⌘Q", true, palette) {
-                        action = MenuAction::Exit;
-                        ui.close();
-                    }
-                },
-            );
-
-            ui.menu_button(
-                RichText::new("Edit")
-                    .font(FontId::proportional(13.0))
-                    .color(palette.text_primary),
-                |ui| {
-                    ui.set_min_width(240.0);
-                    if menu_item(ui, "Undo", "⌘Z", can_undo, palette) {
-                        action = MenuAction::Undo;
-                        ui.close();
-                    }
-                    if menu_item(ui, "Redo", "⇧⌘Z", can_redo, palette) {
-                        action = MenuAction::Redo;
-                        ui.close();
-                    }
-                    ui.separator();
-                    if menu_item(ui, "Cut", "⌘X", has_selection, palette) {
-                        action = MenuAction::Cut;
-                        ui.close();
-                    }
-                    if menu_item(ui, "Copy", "⌘C", has_selection, palette) {
-                        action = MenuAction::Copy;
-                        ui.close();
-                    }
-                    if menu_item(ui, "Paste", "⌘V", true, palette) {
-                        action = MenuAction::Paste;
-                        ui.close();
-                    }
-                    if menu_item(ui, "Delete", "⌫", has_selection, palette) {
-                        action = MenuAction::Delete;
-                        ui.close();
-                    }
-                    ui.separator();
-                    if menu_item(ui, "Search the web", "⌘E", has_selection, palette) {
-                        action = MenuAction::SearchWeb;
-                        ui.close();
-                    }
-                    ui.separator();
-                    if menu_item(ui, "Find", "⌘F", true, palette) {
-                        action = MenuAction::Find;
-                        ui.close();
-                    }
-                    if menu_item(ui, "Find next", "F3", true, palette) {
-                        action = MenuAction::FindNext;
-                        ui.close();
-                    }
-                    if menu_item(ui, "Find previous", "⇧F3", true, palette) {
-                        action = MenuAction::FindPrevious;
-                        ui.close();
-                    }
-                    if menu_item(ui, "Replace", "⌘H", true, palette) {
-                        action = MenuAction::Replace;
-                        ui.close();
-                    }
-                    if menu_item(ui, "Go to", "⌘L", true, palette) {
-                        action = MenuAction::GoTo;
-                        ui.close();
-                    }
-                    ui.separator();
-                    if menu_item(ui, "Select all", "⌘A", true, palette) {
-                        action = MenuAction::SelectAll;
-                        ui.close();
-                    }
-                    if menu_item(ui, "Time/Date", "F5", true, palette) {
-                        action = MenuAction::TimeDate;
-                        ui.close();
-                    }
-                    ui.separator();
-                    if menu_item(ui, "Font & Settings", "⌘,", true, palette) {
-                        action = MenuAction::OpenFontSettings;
-                        ui.close();
-                    }
-                },
-            );
-
-            ui.menu_button(
-                RichText::new("View")
-                    .font(FontId::proportional(13.0))
-                    .color(palette.text_primary),
-                |ui| {
-                    ui.set_min_width(230.0);
-                    ui.menu_button("Zoom", |ui| {
-                        ui.set_min_width(210.0);
-                        if menu_item(ui, "Zoom in", "⌘+", true, palette) {
-                            action = MenuAction::ZoomIn;
-                            ui.close();
-                        }
-                        if menu_item(ui, "Zoom out", "⌘-", true, palette) {
-                            action = MenuAction::ZoomOut;
-                            ui.close();
-                        }
-                        if menu_item(ui, "Restore default zoom", "⌘0", true, palette) {
-                            action = MenuAction::RestoreZoom;
-                            ui.close();
-                        }
-                    });
-                    ui.separator();
-                    if check_menu_item(ui, "Status bar", "", settings.show_status_bar, palette) {
-                        action = MenuAction::ToggleStatusBar;
-                        ui.close();
-                    }
-                    if check_menu_item(ui, "Word wrap", "⌥Z", settings.word_wrap, palette) {
-                        action = MenuAction::ToggleWordWrap;
-                        ui.close();
-                    }
-                    if check_menu_item(ui, "Line numbers", "", settings.show_line_numbers, palette)
-                    {
-                        action = MenuAction::ToggleLineNumbers;
-                        ui.close();
-                    }
-                    if check_menu_item(
-                        ui,
-                        "Formatting toolbar",
-                        "",
-                        settings.formatting_enabled,
-                        palette,
-                    ) {
-                        action = MenuAction::ToggleFormatting;
-                        ui.close();
-                    }
-                },
-            );
-
-            // Windows 11 Notepad Formatting Controls (crisp Retina vector icons!)
-            if settings.formatting_enabled {
-                bar_divider(ui, palette);
-
+            if !preview_md {
+                // Heading / Paragraph style dropdown
                 ui.menu_button(
-                    RichText::new("H ▾")
+                    RichText::new("Style ▾")
                         .font(FontId::proportional(12.5))
-                        .strong()
                         .color(palette.text_primary),
                     |ui| {
-                        ui.set_min_width(160.0);
+                        ui.set_min_width(170.0);
                         if ui.button(RichText::new("Title (H1)").size(16.0).strong()).clicked() {
                             action = MenuAction::Format(FormatAction::Heading(1));
                             ui.close();
@@ -314,6 +116,8 @@ pub fn show_menu_bar(
                         }
                     },
                 );
+
+                bar_divider(ui, palette);
 
                 if text_icon_btn(ui, "B", true, false, "Bold (⌘B)", palette) {
                     action = MenuAction::Format(FormatAction::Bold);
@@ -342,58 +146,141 @@ pub fn show_menu_bar(
                 }) {
                     action = MenuAction::Format(FormatAction::Checklist);
                 }
-                if vector_btn(ui, "Insert link (⌘K)", palette, |p, c, col| {
+
+                bar_divider(ui, palette);
+
+                if vector_btn(ui, "Insert link… (⌘K)", palette, |p, c, col| {
                     icons::draw_link(p, c, col);
                 }) {
-                    action = MenuAction::Format(FormatAction::Link);
+                    action = MenuAction::OpenInsertLink;
                 }
-                if vector_btn(
-                    ui,
-                    "Clear formatting (strips **bold**, *italic*, #, lists, links)",
-                    palette,
-                    |p, c, _| {
-                        icons::draw_clear_format(p, c, palette);
-                    },
-                ) {
+
+                // Clear Formatting — explicitly labeled so every user immediately understands it
+                if ui
+                    .add(
+                        Button::new(
+                            RichText::new("Clear")
+                                .font(FontId::proportional(12.0))
+                                .color(palette.text_secondary),
+                        )
+                        .frame(false)
+                        .min_size(Vec2::new(40.0, 24.0)),
+                    )
+                    .on_hover_text("Clear Markdown formatting on selection or current line")
+                    .clicked()
+                {
                     action = MenuAction::Format(FormatAction::ClearFormatting);
                 }
+
+                bar_divider(ui, palette);
+
+                // Markdown Tags & Templates popup
+                ui.menu_button(
+                    RichText::new("Tags ▾")
+                        .font(FontId::proportional(12.0))
+                        .color(palette.text_secondary),
+                    |ui| {
+                        ui.set_min_width(210.0);
+                        ui.label(
+                            RichText::new("Markdown Snippets")
+                                .size(11.0)
+                                .color(palette.text_muted),
+                        );
+                        for (label, snippet) in [
+                            ("Checklist task (- [ ])", "- [ ] Task item\n"),
+                            ("Code block (```)", "```\ncode here\n```\n"),
+                            (
+                                "Table (2 columns)",
+                                "| Column 1 | Column 2 |\n| --- | --- |\n| Value 1 | Value 2 |\n",
+                            ),
+                            ("Blockquote (>)", "> Quote text\n"),
+                            ("Divider (---)", "\n---\n"),
+                        ] {
+                            if ui.button(label).clicked() {
+                                action = MenuAction::InsertSnippet(snippet.to_owned());
+                                ui.close();
+                            }
+                        }
+                        ui.separator();
+                        ui.label(
+                            RichText::new("Quick Templates")
+                                .size(11.0)
+                                .color(palette.text_muted),
+                        );
+                        if ui.button("Meeting Notes").clicked() {
+                            action = MenuAction::InsertSnippet(
+                                "# Meeting Notes\n\n## Agenda\n- \n\n## Action Items\n- [ ] \n"
+                                    .to_owned(),
+                            );
+                            ui.close();
+                        }
+                        if ui.button("Daily Checklist").clicked() {
+                            action = MenuAction::InsertSnippet(
+                                "# Today\n- [ ] Priority 1\n- [ ] Priority 2\n- [ ] Priority 3\n"
+                                    .to_owned(),
+                            );
+                            ui.close();
+                        }
+                        if ui.button("Timestamp (F5)").clicked() {
+                            action = MenuAction::TimeDate;
+                            ui.close();
+                        }
+                    },
+                );
+            } else {
+                ui.label(
+                    RichText::new("Markdown Preview — click checkboxes to toggle")
+                        .font(FontId::proportional(12.0))
+                        .color(palette.text_muted),
+                );
             }
 
-            // Right-aligned pro quick actions: Theme, Find, Wrap, Aa, iCloud Drive Sync
+            // Right side: Clean segmented Edit / Preview toggle, Find, and iCloud Drive menu
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
+                ui.spacing_mut().item_spacing = Vec2::new(8.0, 0.0);
 
-                if vector_btn(ui, "Switch Light / Dark theme", palette, |p, c, col| {
-                    if palette.is_dark {
-                        icons::draw_sun(p, c, col);
-                    } else {
-                        icons::draw_moon(p, c, col, palette.menu_bar_bg);
-                    }
-                }) {
-                    action = MenuAction::CycleTheme;
-                }
-
-                if vector_btn(ui, "Find (⌘F)", palette, |p, c, col| {
+                // Find button
+                if vector_btn(ui, "Find & Replace (⌘F)", palette, |p, c, col| {
                     icons::draw_search(p, c, col);
                 }) {
                     action = MenuAction::Find;
                 }
 
-                if pill_toggle(ui, "Wrap", settings.word_wrap, "Word wrap (⌥Z)", palette) {
-                    action = MenuAction::ToggleWordWrap;
+                // Segmented Preview toggle (`Preview` / `Edit`)
+                let preview_label = if preview_md { "Edit" } else { "Preview" };
+                let preview_btn = Button::new(
+                    RichText::new(preview_label)
+                        .font(FontId::proportional(12.0))
+                        .color(if preview_md {
+                            palette.accent
+                        } else {
+                            palette.text_primary
+                        }),
+                )
+                .fill(if preview_md {
+                    palette.accent.linear_multiply(0.14)
+                } else {
+                    egui::Color32::TRANSPARENT
+                })
+                .stroke(Stroke::new(
+                    1.0,
+                    if preview_md {
+                        palette.accent.linear_multiply(0.5)
+                    } else {
+                        palette.border
+                    },
+                ))
+                .corner_radius(CornerRadius::same(6))
+                .min_size(Vec2::new(58.0, 22.0));
+                if ui
+                    .add(preview_btn)
+                    .on_hover_text("Toggle Markdown Preview (⇧⌘M)")
+                    .clicked()
+                {
+                    action = MenuAction::ToggleMarkdownPreview;
                 }
 
-                if pill_toggle(
-                    ui,
-                    "Aa",
-                    settings.formatting_enabled,
-                    "Toggle Markdown formatting bar & live styling",
-                    palette,
-                ) {
-                    action = MenuAction::ToggleFormatting;
-                }
-
-                // Crisp iCloud Drive Sync pill with custom vector cloud
+                // iCloud Drive Sync dropdown
                 let cloud_active = icloud_available && settings.icloud_sync_enabled;
                 let cloud_text = if cloud_active {
                     format!("iCloud ({})", icloud_synced_count)
@@ -412,28 +299,27 @@ pub fn show_menu_bar(
                             palette.text_muted
                         }),
                     |ui| {
-                        ui.set_min_width(225.0);
+                        ui.set_min_width(220.0);
                         if icloud_available {
-                            if menu_item(ui, "New iCloud note", "⇧⌘I", true, palette) {
+                            if ui.button("New iCloud Note (⇧⌘I)").clicked() {
                                 action = MenuAction::NewICloudTab;
                                 ui.close();
                             }
-                            if menu_item(ui, "Sync now", "", true, palette) {
+                            if ui.button("Sync Now").clicked() {
                                 action = MenuAction::SyncICloudNow;
                                 ui.close();
                             }
-                            if menu_item(ui, "Open iCloud folder in Finder", "", true, palette) {
+                            if ui.button("Open iCloud Folder in Finder").clicked() {
                                 action = MenuAction::OpenICloudFolder;
                                 ui.close();
                             }
                             ui.separator();
-                            if check_menu_item(
-                                ui,
-                                "Auto-sync iCloud Drive",
-                                "",
-                                settings.icloud_sync_enabled,
-                                palette,
-                            ) {
+                            let lbl = if settings.icloud_sync_enabled {
+                                "✓ Auto-Sync iCloud Drive"
+                            } else {
+                                "   Auto-Sync iCloud Drive"
+                            };
+                            if ui.button(lbl).clicked() {
                                 action = MenuAction::ToggleICloudSync;
                                 ui.close();
                             }
@@ -447,7 +333,6 @@ pub fn show_menu_bar(
                     },
                 );
 
-                // Vector cloud icon immediately to the left of the iCloud menu button
                 let (cloud_rect, _) = ui.allocate_exact_size(Vec2::new(15.0, 20.0), Sense::hover());
                 icons::draw_cloud(
                     ui.painter(),
@@ -487,24 +372,13 @@ fn text_icon_btn(
         ui.painter()
             .rect_filled(rect, CornerRadius::same(6), palette.tab_hover_bg);
     }
-    let mut rt = RichText::new(label)
-        .font(FontId::proportional(if label.len() > 1 { 11.0 } else { 13.0 }))
-        .color(palette.text_primary);
-    if bold {
-        rt = rt.strong();
-    }
-    if italic {
-        rt = rt.italics();
-    }
     let galley = ui.painter().layout_no_wrap(
         label.to_owned(),
         FontId::proportional(if label.len() > 1 { 11.0 } else { 13.0 }),
         palette.text_primary,
     );
-    let _ = rt;
     let pos = rect.center() - galley.size() * 0.5;
     if bold {
-        // Subtle crisp faux-weight double-pass for single-letter "B" on Proportional UI font
         ui.painter().galley(pos, galley.clone(), palette.text_primary);
         ui.painter()
             .galley(pos + Vec2::new(0.45, 0.0), galley, palette.text_primary);
@@ -540,94 +414,4 @@ fn vector_btn(
     };
     draw(ui.painter(), rect.center(), col);
     resp.on_hover_text(tooltip).clicked()
-}
-
-fn pill_toggle(
-    ui: &mut egui::Ui,
-    label: &str,
-    active: bool,
-    tooltip: &str,
-    palette: &Palette,
-) -> bool {
-    let text = RichText::new(label)
-        .font(FontId::proportional(11.0))
-        .color(if active {
-            palette.accent
-        } else {
-            palette.text_muted
-        });
-    ui.add(
-        Button::new(text)
-            .fill(if active {
-                palette.accent.linear_multiply(0.14)
-            } else {
-                egui::Color32::TRANSPARENT
-            })
-            .stroke(Stroke::new(
-                1.0,
-                if active {
-                    palette.accent.linear_multiply(0.45)
-                } else {
-                    palette.subtle_border
-                },
-            ))
-            .corner_radius(CornerRadius::same(5))
-            .min_size(Vec2::new(32.0, 21.0)),
-    )
-    .on_hover_text(tooltip)
-    .clicked()
-}
-
-fn menu_item(
-    ui: &mut egui::Ui,
-    label: &str,
-    shortcut: &str,
-    enabled: bool,
-    palette: &Palette,
-) -> bool {
-    let mut clicked = false;
-    ui.add_enabled_ui(enabled, |ui| {
-        let width = ui.available_width().clamp(185.0, 250.0);
-        let desired = Vec2::new(width, 25.0);
-        let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
-        if resp.hovered() && enabled {
-            ui.painter()
-                .rect_filled(rect, CornerRadius::same(5), palette.tab_hover_bg);
-        }
-        let text_col = if enabled {
-            palette.text_primary
-        } else {
-            palette.text_muted
-        };
-        ui.painter().text(
-            egui::Pos2::new(rect.left() + 8.0, rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            label,
-            FontId::proportional(12.5),
-            text_col,
-        );
-        if !shortcut.is_empty() {
-            ui.painter().text(
-                egui::Pos2::new(rect.right() - 8.0, rect.center().y),
-                egui::Align2::RIGHT_CENTER,
-                shortcut,
-                FontId::proportional(11.5),
-                palette.text_muted,
-            );
-        }
-        clicked = resp.clicked();
-    });
-    clicked
-}
-
-fn check_menu_item(
-    ui: &mut egui::Ui,
-    label: &str,
-    shortcut: &str,
-    checked: bool,
-    palette: &Palette,
-) -> bool {
-    let prefix = if checked { "✓  " } else { "     " };
-    let full = format!("{}{}", prefix, label);
-    menu_item(ui, &full, shortcut, true, palette)
 }

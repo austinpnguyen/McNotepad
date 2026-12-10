@@ -7,6 +7,8 @@ struct ContentView: View {
     @StateObject private var editorController = NotepadEditorController()
     @State private var findState = FindReplaceState()
     @State private var showSettings = false
+    @State private var showTagPopup = false
+    @State private var isPreviewingMarkdown = false
     @State private var showGoToLine = false
     @State private var goToLineText = ""
     @State private var renameTarget: NoteTab?
@@ -67,29 +69,44 @@ struct ContentView: View {
                         }
                     )
 
-                    NotepadTextView(
-                        tabID: tab.id,
-                        text: contentBinding,
-                        font: store.settings.font.uiFont(size: store.settings.effectiveFontSize),
-                        wordWrap: store.settings.wordWrap,
-                        autoIndent: store.settings.autoIndent,
-                        spellCheck: store.settings.spellCheck,
-                        showKeyboardToolbar: store.settings.showKeyboardToolbar,
-                        findMatches: findState.matches,
-                        activeMatchIndex: findState.activeMatchIndex,
-                        controller: editorController,
-                        onFindTapped: {
-                            withAnimation(.easeInOut(duration: 0.16)) {
-                                findState.isPresented.toggle()
-                                if findState.isPresented, let text = store.activeTab?.content {
-                                    findState.recomputeMatches(in: text)
+                    Group {
+                        if isPreviewingMarkdown {
+                            MarkdownPreviewView(
+                                content: tab.content,
+                                baseFontSize: store.settings.effectiveFontSize,
+                                onToggleCheckboxLine: { lineIndex in
+                                    toggleCheckbox(in: tab, lineIndex: lineIndex)
                                 }
-                            }
-                        },
-                        onSelectionChanged: { range in
-                            store.updateCursor(for: tab.id, location: range.location)
+                            )
+                        } else {
+                            NotepadTextView(
+                                tabID: tab.id,
+                                text: contentBinding,
+                                font: store.settings.font.uiFont(size: store.settings.effectiveFontSize),
+                                wordWrap: store.settings.wordWrap,
+                                autoIndent: store.settings.autoIndent,
+                                spellCheck: store.settings.spellCheck,
+                                showKeyboardToolbar: store.settings.showKeyboardToolbar,
+                                findMatches: findState.matches,
+                                activeMatchIndex: findState.activeMatchIndex,
+                                controller: editorController,
+                                onFindTapped: {
+                                    withAnimation(.easeInOut(duration: 0.16)) {
+                                        findState.isPresented.toggle()
+                                        if findState.isPresented, let text = store.activeTab?.content {
+                                            findState.recomputeMatches(in: text)
+                                        }
+                                    }
+                                },
+                                onTagPopupTapped: {
+                                    showTagPopup = true
+                                },
+                                onSelectionChanged: { range in
+                                    store.updateCursor(for: tab.id, location: range.location)
+                                }
+                            )
                         }
-                    )
+                    }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(alignment: .leading) {
                         // Subtle swipe-open edge grabber when in Focus Mode (rail hidden)
@@ -148,6 +165,17 @@ struct ContentView: View {
         .preferredColorScheme(store.settings.theme.colorScheme)
         .sheet(isPresented: $showSettings) {
             SettingsSheetView(store: store)
+        }
+        .sheet(isPresented: $showTagPopup) {
+            TagSnippetSheet { snippet in
+                isPreviewingMarkdown = false
+                if editorController.textView != nil {
+                    editorController.insertText(snippet)
+                } else if let tab = store.activeTab {
+                    let sep = tab.content.isEmpty || tab.content.hasSuffix("\n") ? "" : "\n"
+                    store.updateContent(for: tab.id, content: tab.content + sep + snippet)
+                }
+            }
         }
         .sheet(item: $shareItem) { item in
             ActivityShareSheet(items: [item.url])
@@ -238,18 +266,52 @@ struct ContentView: View {
 
             Spacer(minLength: 4)
 
-            if store.railMode == .hidden {
+            // Prominent 1-tap Done button whenever keyboard is open!
+            if editorController.isEditing && !isPreviewingMarkdown {
+                Button("Done") {
+                    editorController.dismissKeyboard()
+                }
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Color.accentColor)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 7))
+                .buttonStyle(.plain)
+            }
+
+            // Tag / Template snippet pop-up button
+            if !isPreviewingMarkdown {
                 Button {
-                    _ = store.createNewTab()
+                    showTagPopup = true
                 } label: {
-                    Image(systemName: "square.and.pencil")
-                        .font(.system(size: 16))
+                    Image(systemName: "tag")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(Color.primary)
                         .frame(width: 28, height: 28)
                 }
                 .buttonStyle(.plain)
             }
 
+            // Markdown Preview / Edit toggle
             Button {
+                editorController.dismissKeyboard()
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    isPreviewingMarkdown.toggle()
+                }
+            } label: {
+                Image(systemName: isPreviewingMarkdown ? "pencil" : "eye")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(isPreviewingMarkdown ? Color.accentColor : Color.primary)
+                    .frame(width: 28, height: 28)
+                    .background(
+                        isPreviewingMarkdown ? Color.accentColor.opacity(0.14) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 7)
+                    )
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                editorController.dismissKeyboard()
                 withAnimation(.easeInOut(duration: 0.16)) {
                     findState.isPresented.toggle()
                     recomputeFind()
@@ -410,6 +472,18 @@ struct ContentView: View {
         }
         store.updateContent(for: tab.id, content: mutable as String)
         recomputeFind()
+    }
+
+    private func toggleCheckbox(in tab: NoteTab, lineIndex: Int) {
+        var lines = tab.content.components(separatedBy: "\n")
+        guard lineIndex >= 0 && lineIndex < lines.count else { return }
+        let line = lines[lineIndex]
+        if line.hasPrefix("- [ ] ") {
+            lines[lineIndex] = "- [x] " + line.dropFirst(6)
+        } else if line.hasPrefix("- [x] ") || line.hasPrefix("- [X] ") {
+            lines[lineIndex] = "- [ ] " + line.dropFirst(6)
+        }
+        store.updateContent(for: tab.id, content: lines.joined(separator: "\n"))
     }
 
     private func printTab(_ tab: NoteTab) {

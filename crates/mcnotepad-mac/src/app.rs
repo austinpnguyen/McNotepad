@@ -3,12 +3,16 @@ use crate::find_bar::{
     FindBarAction, FindBarState, GoToAction, GoToDialogState, show_find_bar, show_goto_dialog,
 };
 use crate::fonts::FontManager;
-use crate::menu_bar::{MenuAction, show_menu_bar};
+use crate::markdown_preview::show_markdown_preview;
+use crate::menu_bar::{MenuAction, show_toolbar};
+use crate::native_menu::NativeMenuBar;
 use crate::settings_ui::{SettingsAction, show_settings_view};
 use crate::status_bar::{StatusBarAction, show_status_bar};
 use crate::tab_bar::{TabBarAction, show_tab_bar};
 use crate::theme::Palette;
-use eframe::egui::{self, CentralPanel, Key, Panel, Pos2, RichText, Vec2, ViewportCommand};
+use eframe::egui::{
+    self, CentralPanel, Key, Panel, Pos2, RichText, TextEdit, Vec2, ViewportCommand,
+};
 use mcnotepad_core::{
     AppSettings, Document, FormatAction, OpenFileBehavior, SessionState, StartupBehavior,
     TextBuffer, ThemeMode, allocate_note_path, apply_format, find_all, icloud_notes_dir,
@@ -26,6 +30,14 @@ enum PendingClose {
     Window,
 }
 
+#[derive(Default)]
+struct InsertLinkDialog {
+    open: bool,
+    label: String,
+    url: String,
+    focus_next_frame: bool,
+}
+
 pub struct McNotepadApp {
     docs: Vec<Document>,
     closed_tabs: Vec<Document>,
@@ -34,12 +46,15 @@ pub struct McNotepadApp {
     untitled_counter: usize,
     settings: AppSettings,
     settings_open: bool,
+    preview_md: bool,
+    native_menu: NativeMenuBar,
     fonts: FontManager,
     palette: Palette,
     last_theme_check: Instant,
     editor_state: EditorState,
     find_state: FindBarState,
     goto_state: GoToDialogState,
+    link_dialog: InsertLinkDialog,
     pending_close: PendingClose,
     allow_close_now: bool,
     session_dirty: bool,
@@ -98,6 +113,7 @@ impl McNotepadApp {
             active_index = 0;
         }
 
+        let native_menu = NativeMenuBar::install(&settings);
         let icloud_dir = icloud_notes_dir(settings.icloud_sync_enabled);
         let mut app = Self {
             docs,
@@ -107,12 +123,15 @@ impl McNotepadApp {
             untitled_counter,
             settings,
             settings_open: false,
+            preview_md: false,
+            native_menu,
             fonts,
             palette,
             last_theme_check: Instant::now(),
             editor_state: EditorState::default(),
             find_state: FindBarState::new(),
             goto_state: GoToDialogState::default(),
+            link_dialog: InsertLinkDialog::default(),
             pending_close: PendingClose::None,
             allow_close_now: false,
             session_dirty: false,
@@ -758,6 +777,27 @@ impl McNotepadApp {
                 self.settings.formatting_enabled = !self.settings.formatting_enabled;
                 self.settings.save();
             }
+            MenuAction::ToggleMarkdownPreview => {
+                self.preview_md = !self.preview_md;
+                self.settings_open = false;
+            }
+            MenuAction::OpenInsertLink => {
+                let sel = self.active_doc().buffer.selected_text();
+                self.link_dialog.label = if sel.contains('\n') || sel.len() > 80 {
+                    String::new()
+                } else {
+                    sel
+                };
+                self.link_dialog.url = "https://".to_owned();
+                self.link_dialog.open = true;
+                self.link_dialog.focus_next_frame = true;
+            }
+            MenuAction::InsertSnippet(snippet) => {
+                self.preview_md = false;
+                self.active_doc_mut().buffer.insert_text(&snippet);
+                self.editor_state.scroll_to_caret = true;
+                self.session_dirty = true;
+            }
             MenuAction::Format(fmt_action) => {
                 let before_rev = self.active_doc().buffer.revision();
                 apply_format(&mut self.active_doc_mut().buffer, fmt_action);
@@ -811,7 +851,9 @@ impl McNotepadApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        let dialog_blocking = !matches!(self.pending_close, PendingClose::None) || self.goto_state.open;
+        let dialog_blocking = !matches!(self.pending_close, PendingClose::None)
+            || self.goto_state.open
+            || self.link_dialog.open;
         if dialog_blocking {
             return;
         }
@@ -872,8 +914,10 @@ impl McNotepadApp {
                     self.session_dirty = true;
                 }
                 Key::K if cmd && !find_has_focus && !self.settings_open => {
-                    apply_format(&mut self.active_doc_mut().buffer, FormatAction::Link);
-                    self.session_dirty = true;
+                    self.execute_menu_action(ctx, MenuAction::OpenInsertLink);
+                }
+                Key::M if cmd && shift && !self.settings_open => {
+                    self.preview_md = !self.preview_md;
                 }
                 Key::E if cmd => self.search_web_selection(),
                 Key::F3 if shift => self.find_prev(),
@@ -1001,6 +1045,67 @@ impl McNotepadApp {
         }
     }
 
+    fn show_insert_link_dialog(&mut self, ctx: &egui::Context) {
+        if !self.link_dialog.open {
+            return;
+        }
+        let mut insert_now = false;
+        let mut close_now = false;
+
+        egui::Window::new("Insert Link")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .fixed_size(Vec2::new(340.0, 145.0))
+            .show(ctx, |ui| {
+                ui.label(RichText::new("Display text:").color(self.palette.text_secondary));
+                let label_resp = ui.add_sized(
+                    Vec2::new(ui.available_width(), 26.0),
+                    TextEdit::singleline(&mut self.link_dialog.label).hint_text("Link text"),
+                );
+                if self.link_dialog.focus_next_frame {
+                    label_resp.request_focus();
+                    self.link_dialog.focus_next_frame = false;
+                }
+                ui.add_space(6.0);
+                ui.label(RichText::new("URL:").color(self.palette.text_secondary));
+                let url_resp = ui.add_sized(
+                    Vec2::new(ui.available_width(), 26.0),
+                    TextEdit::singleline(&mut self.link_dialog.url).hint_text("https://example.com"),
+                );
+                ui.add_space(10.0);
+
+                let enter = (label_resp.has_focus() || url_resp.has_focus())
+                    && ui.input(|i| i.key_pressed(Key::Enter));
+                let esc = ui.input(|i| i.key_pressed(Key::Escape));
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Cancel").clicked() || esc {
+                        close_now = true;
+                    }
+                    if ui.button("Insert").clicked() || enter {
+                        insert_now = true;
+                    }
+                });
+            });
+
+        if insert_now {
+            let url = self.link_dialog.url.trim().to_owned();
+            let label = if self.link_dialog.label.trim().is_empty() {
+                url.clone()
+            } else {
+                self.link_dialog.label.trim().to_owned()
+            };
+            let md = format!("[{}]({})", label, url);
+            self.active_doc_mut().buffer.insert_text(&md);
+            self.editor_state.scroll_to_caret = true;
+            self.session_dirty = true;
+            self.link_dialog.open = false;
+        } else if close_now {
+            self.link_dialog.open = false;
+        }
+    }
+
     fn show_unsaved_dialog(&mut self, ctx: &egui::Context) {
         let prompt = match self.pending_close {
             PendingClose::None => return,
@@ -1101,6 +1206,13 @@ impl eframe::App for McNotepadApp {
         self.fonts
             .sync_editor_font(&ctx, &self.settings.font_family, self.settings.font_style);
 
+        // Poll native macOS top menu bar events & sync checkmarks
+        for native_action in self.native_menu.poll_actions() {
+            self.execute_menu_action(&ctx, native_action);
+        }
+        self.native_menu
+            .sync_checkmarks(&self.settings, self.preview_md);
+
         self.handle_window_close_request(&ctx);
         self.handle_dropped_files(&ctx);
         self.handle_shortcuts(&ctx);
@@ -1148,22 +1260,17 @@ impl eframe::App for McNotepadApp {
                 }
             });
 
-        // 2. Menu Bar (`File | Edit | View` + Formatting + iCloud + Quick Settings)
-        if !self.settings_open {
-            Panel::top("mcnotepad_menu_bar")
+        // 2. Clean Formatting & Preview Toolbar (only shown when Formatting Toolbar is enabled)
+        if !self.settings_open && (self.settings.formatting_enabled || self.preview_md) {
+            Panel::top("mcnotepad_toolbar")
                 .frame(egui::Frame::NONE)
                 .show(ui, |ui| {
-                    let can_undo = self.active_doc().buffer.can_undo();
-                    let can_redo = self.active_doc().buffer.can_redo();
-                    let has_sel = !self.active_doc().buffer.selection().is_empty();
                     let icloud_avail = self.icloud_dir.is_some();
                     let icloud_count = self.icloud_synced_tab_count();
-                    let action = show_menu_bar(
+                    let action = show_toolbar(
                         ui,
                         &self.settings,
-                        can_undo,
-                        can_redo,
-                        has_sel,
+                        self.preview_md,
                         icloud_avail,
                         icloud_count,
                         &self.palette,
@@ -1269,11 +1376,19 @@ impl eframe::App for McNotepadApp {
                             self.notify("Settings reset to defaults");
                         }
                     }
+                } else if self.preview_md {
+                    let font_size = self.settings.effective_font_size();
+                    let palette = self.palette;
+                    let doc = &mut self.docs[self.active_index];
+                    if show_markdown_preview(ui, doc, font_size, &palette) {
+                        self.session_dirty = true;
+                    }
                 } else {
                     self.refresh_find_matches();
 
                     let block_keyboard = !matches!(self.pending_close, PendingClose::None)
                         || self.goto_state.open
+                        || self.link_dialog.open
                         || (self.find_state.open && ctx.memory(|m| m.focused().is_some()));
 
                     let font_size = self.settings.effective_font_size();
@@ -1352,7 +1467,8 @@ impl eframe::App for McNotepadApp {
             GoToAction::Close => self.goto_state.open = false,
         }
 
-        // 7. Unsaved changes dialog
+        // 7. Insert Link & Unsaved changes dialogs
+        self.show_insert_link_dialog(&ctx);
         self.show_unsaved_dialog(&ctx);
 
         // 8. Transient subtle toast notification (e.g., "Saved notes.txt")

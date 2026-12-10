@@ -159,6 +159,7 @@ struct LeftTabRailView: View {
         let isActive = store.activeTabID == tab.id && !store.showingTrash
 
         Button {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             store.selectTab(tab.id)
         } label: {
             HStack(spacing: 0) {

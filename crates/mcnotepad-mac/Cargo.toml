@@ -14,4 +14,5 @@ dark-light = "2"
 eframe = "0.38"
 fontdb = "0.23"
 mcnotepad-core = { path = "../mcnotepad-core" }
+muda = "0.17"
 rfd = "0.17"
