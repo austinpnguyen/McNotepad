@@ -75,6 +75,7 @@ struct ContentView: View {
                         tabID: tab.id,
                         text: contentBinding,
                         isRawMarkdownMode: isRawMarkdownMode,
+                        showLineNumbers: store.settings.showLineNumbers,
                         font: store.settings.font.uiFont(size: store.settings.effectiveFontSize),
                         wordWrap: store.settings.wordWrap,
                         autoIndent: store.settings.autoIndent,
@@ -367,6 +368,17 @@ struct ContentView: View {
                             Label(
                                 store.settings.wordWrap ? "Word Wrap: On" : "Word Wrap: Off",
                                 systemImage: store.settings.wordWrap ? "checkmark.circle.fill" : "circle"
+                            )
+                        }
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                store.settings.showLineNumbers.toggle()
+                                store.scheduleSave()
+                            }
+                        } label: {
+                            Label(
+                                store.settings.showLineNumbers ? "Line Numbers: On" : "Line Numbers: Off",
+                                systemImage: store.settings.showLineNumbers ? "checkmark.circle.fill" : "circle"
                             )
                         }
                         Button {

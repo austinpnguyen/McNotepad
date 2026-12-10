@@ -339,7 +339,8 @@ struct MacSettingsView: View {
 
                 Section("Editor") {
                     Toggle("Word Wrap", isOn: $store.settings.wordWrap)
-                    Toggle("Show Line Numbers", isOn: $store.settings.showLineNumbers)
+                    Toggle("Show Line Numbers (left gutter)", isOn: $store.settings.showLineNumbers)
+                    Toggle("Show Column Ruler (top guide)", isOn: $store.settings.showColumnRuler)
                     Toggle("Auto-Indent & Checklist Continue", isOn: $store.settings.autoIndent)
                     Toggle("Spell Check", isOn: $store.settings.spellCheck)
                 }

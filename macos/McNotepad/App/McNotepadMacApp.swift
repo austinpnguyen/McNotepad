@@ -153,6 +153,7 @@ struct McNotepadMacApp: App {
                 Toggle("Status Bar (Ln, Col)", isOn: $store.settings.showStatusBar)
                     .keyboardShortcut("b", modifiers: [.command, .shift])
                 Toggle("Line Numbers", isOn: $store.settings.showLineNumbers)
+                Toggle("Column Ruler", isOn: $store.settings.showColumnRuler)
                 Divider()
                 Button("Sync iCloud Drive Now") { store.syncICloudNow() }
                 Button("Open iCloud Folder in Finder") { store.openICloudFolderInFinder() }

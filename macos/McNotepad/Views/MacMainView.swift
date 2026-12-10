@@ -7,8 +7,13 @@ struct MacMainView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Clean native macOS-style slim tab strip (shown when tabs are open)
+            // Clean native macOS-style slim tab strip (with live Notepad++ Ln : Col pill on the right!)
             tabBar
+
+            // Optional Notepad++-style Column Ruler strip (`View → Column Ruler`)
+            if store.settings.showColumnRuler {
+                columnRulerStrip
+            }
 
             // ONE Single Live WYSIWYG Editor + Floating Frosted-Glass Find Pill
             ZStack(alignment: .topTrailing) {
@@ -201,17 +206,87 @@ struct MacMainView: View {
     }
 
     private var tabBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                ForEach(store.tabs) { tab in
-                    tabChip(tab)
+        let visibleText = store.textView?.string ?? store.activeTab?.content ?? ""
+        let (ln, col) = lineAndCol(in: visibleText, offset: store.selectedRange.location)
+        let totalLines = max(1, visibleText.reduce(1) { $0 + ($1 == "\n" ? 1 : 0) })
+
+        return HStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(store.tabs) { tab in
+                        tabChip(tab)
+                    }
                 }
+                .padding(.vertical, 4)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 4)
+
+            // Notepad++-style live Line / Column pill visible right inside the app header!
+            if store.settings.showLineNumbers || store.settings.showStatusBar {
+                Button {
+                    store.showGoToLineSheet = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "list.number")
+                            .font(.system(size: 10))
+                            .foregroundStyle(Color.accentColor)
+                        Text("Ln \(ln)/\(totalLines) · Col \(col)")
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color(nsColor: .controlBackgroundColor).opacity(0.7), in: Capsule())
+                    .overlay(Capsule().stroke(Color(nsColor: .separatorColor).opacity(0.5), lineWidth: 0.7))
+                }
+                .buttonStyle(.plain)
+                .help("Go to Line (⌘L)")
+            }
         }
+        .padding(.horizontal, 12)
         .frame(height: 32)
         .background(.bar)
+        .overlay(alignment: .bottom) {
+            Divider()
+        }
+    }
+
+    /// Subtle Notepad++-style horizontal column ruler (`View → Column Ruler`) with live cursor column indicator.
+    private var columnRulerStrip: some View {
+        let visibleText = store.textView?.string ?? store.activeTab?.content ?? ""
+        let (_, col) = lineAndCol(in: visibleText, offset: store.selectedRange.location)
+        let gutterPad: CGFloat = store.settings.showLineNumbers ? 48 : 0
+        let charStep = max(6.5, store.settings.effectiveFontSize * 0.6)
+
+        return GeometryReader { geo in
+            Canvas { ctx, size in
+                let startX = gutterPad + 34
+                let maxCols = Int((size.width - startX) / charStep)
+                for c in 1...max(1, maxCols) {
+                    let x = startX + CGFloat(c - 1) * charStep
+                    let isTen = c % 10 == 0
+                    let isFive = c % 5 == 0
+                    let tickH: CGFloat = isTen ? 8 : (isFive ? 5 : 3)
+                    var path = Path()
+                    path.move(to: CGPoint(x: x, y: size.height))
+                    path.addLine(to: CGPoint(x: x, y: size.height - tickH))
+                    ctx.stroke(path, with: .color(.secondary.opacity(isTen ? 0.55 : 0.25)), lineWidth: 0.8)
+                    if isTen {
+                        ctx.draw(
+                            Text("\(c)").font(.system(size: 9, design: .monospaced)).foregroundStyle(.secondary),
+                            at: CGPoint(x: x, y: 6)
+                        )
+                    }
+                }
+                // Live cursor column caret indicator on ruler
+                let curX = startX + CGFloat(max(0, col - 1)) * charStep
+                if curX <= size.width {
+                    let marker = Path(roundedRect: CGRect(x: curX - 1.5, y: size.height - 10, width: 3, height: 10), cornerRadius: 1.5)
+                    ctx.fill(marker, with: .color(.accentColor))
+                }
+            }
+        }
+        .frame(height: 20)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.45))
         .overlay(alignment: .bottom) {
             Divider()
         }
@@ -269,28 +344,22 @@ struct MacMainView: View {
         let visibleText = store.textView?.string ?? tab.content
         let (ln, col) = lineAndCol(in: visibleText, offset: store.selectedRange.location)
         let chars = visibleText.reduce(0) { $0 + ($1 == "\n" || $1 == "\r" ? 0 : 1) }
-        let words = visibleText.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).count
+        let lines = max(1, visibleText.reduce(1) { $0 + ($1 == "\n" ? 1 : 0) })
 
         return HStack(spacing: 12) {
-            Button("Ln \(ln), Col \(col)") {
+            Text("length: \(chars)   lines: \(lines)")
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundStyle(.secondary)
+
+            Divider().frame(height: 11)
+
+            Button("Ln: \(ln)   Col: \(col)   Sel: \(store.selectedRange.length)") {
                 store.showGoToLineSheet = true
             }
             .buttonStyle(.plain)
             .font(.system(size: 11.5, design: .monospaced))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.primary)
             .help("Go to Line (⌘L)")
-
-            Divider().frame(height: 11)
-
-            if store.selectedRange.length > 0 {
-                Text("\(store.selectedRange.length) of \(chars) characters")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-            } else {
-                Text("\(chars) characters · \(words) words")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-            }
 
             Spacer()
 

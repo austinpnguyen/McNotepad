@@ -69,6 +69,7 @@ struct AppSettings: Codable, Equatable {
     var zoomPercent: Int = 100
     var wordWrap: Bool = true
     var showStatusBar: Bool = true
+    var showLineNumbers: Bool = true
     var showKeyboardToolbar: Bool = true
     var autoIndent: Bool = true
     var spellCheck: Bool = false

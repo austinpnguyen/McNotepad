@@ -54,7 +54,8 @@ struct MacAppSettings: Codable, Equatable {
     var wordWrap: Bool = true
     var showStatusBar: Bool = true
     var showFormattingBar: Bool = true
-    var showLineNumbers: Bool = false
+    var showLineNumbers: Bool = true
+    var showColumnRuler: Bool = false
     var restoreSession: Bool = true
     var autoIndent: Bool = true
     var spellCheck: Bool = false

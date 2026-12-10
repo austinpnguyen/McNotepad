@@ -157,11 +157,120 @@ final class NotepadEditorController: ObservableObject {
     }
 }
 
-/// True single-pane Live WYSIWYG `UITextView` for iPhone (with 1-tap raw Markdown Source toggle!).
+/// True single-pane Live WYSIWYG `UITextView` for iPhone with Notepad++-style left Line Numbers gutter
+/// and 1-tap Raw Markdown Source toggle!
+final class LineNumberUITextView: UITextView {
+    var showLineNumbers: Bool = true {
+        didSet {
+            if oldValue != showLineNumbers {
+                updateGutterInset()
+                setNeedsDisplay()
+            }
+        }
+    }
+
+    let gutterWidth: CGFloat = 36
+
+    func updateGutterInset() {
+        let leftInset: CGFloat = showLineNumbers ? (gutterWidth + 10) : 16
+        if textContainerInset.left != leftInset {
+            textContainerInset = UIEdgeInsets(top: 14, left: leftInset, bottom: 32, right: 14)
+        }
+    }
+
+    override func draw(_ rect: CGRect) {
+        super.draw(rect)
+        guard showLineNumbers else { return }
+        guard let ctx = UIGraphicsGetCurrentContext() else { return }
+
+        let visibleTop = contentOffset.y
+        let visibleHeight = max(bounds.height, contentSize.height)
+        let gutterRect = CGRect(x: 0, y: min(0, visibleTop), width: gutterWidth, height: visibleHeight + abs(visibleTop) + 200)
+
+        ctx.setFillColor(UIColor.secondarySystemBackground.withAlphaComponent(0.65).cgColor)
+        ctx.fill(gutterRect)
+
+        ctx.setFillColor(UIColor.separator.withAlphaComponent(0.45).cgColor)
+        ctx.fill(CGRect(x: gutterWidth - 0.5, y: gutterRect.minY, width: 0.5, height: gutterRect.height))
+
+        let ns = (text ?? "") as NSString
+        let caretLoc = min(selectedRange.location, ns.length)
+        var activeLine = 1
+        var c = 0
+        while c < caretLoc {
+            if ns.character(at: c) == 10 { activeLine += 1 }
+            c += 1
+        }
+
+        let normalAttrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular),
+            .foregroundColor: UIColor.tertiaryLabel,
+        ]
+        let activeAttrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .bold),
+            .foregroundColor: UIColor.tintColor,
+        ]
+
+        if ns.length == 0 {
+            let label = "1" as NSString
+            let sz = label.size(withAttributes: activeAttrs)
+            label.draw(at: CGPoint(x: gutterWidth - sz.width - 7, y: textContainerInset.top + 2), withAttributes: activeAttrs)
+            return
+        }
+
+        let visibleRect = CGRect(x: 0, y: max(0, contentOffset.y - 40), width: bounds.width, height: bounds.height + 80)
+        let glyphRange = layoutManager.glyphRange(forBoundingRect: visibleRect, in: textContainer)
+        let charRange = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
+
+        var lineNumber = 1
+        var idx = 0
+        while idx < charRange.location && idx < ns.length {
+            if ns.character(at: idx) == 10 { lineNumber += 1 }
+            idx += 1
+        }
+
+        var pos = charRange.location
+        while pos <= NSMaxRange(charRange) && pos < ns.length {
+            let lineRange = ns.lineRange(for: NSRange(location: pos, length: 0))
+            let lineGlyphRange = layoutManager.glyphRange(forCharacterRange: lineRange, actualCharacterRange: nil)
+            if lineGlyphRange.location < layoutManager.numberOfGlyphs {
+                let lineRect = layoutManager.lineFragmentRect(forGlyphAt: lineGlyphRange.location, effectiveRange: nil, withoutAdditionalLayout: true)
+                let y = lineRect.minY + textContainerInset.top
+                let isCurrent = (lineNumber == activeLine)
+                if isCurrent {
+                    ctx.setFillColor(UIColor.tintColor.withAlphaComponent(0.10).cgColor)
+                    ctx.fill(CGRect(x: 0, y: y, width: gutterWidth - 0.5, height: lineRect.height))
+                }
+                let attrs = isCurrent ? activeAttrs : normalAttrs
+                let label = "\(lineNumber)" as NSString
+                let sz = label.size(withAttributes: attrs)
+                label.draw(at: CGPoint(x: gutterWidth - sz.width - 7, y: y + (lineRect.height - sz.height) * 0.5), withAttributes: attrs)
+            }
+            lineNumber += 1
+            let nextPos = NSMaxRange(lineRange)
+            if nextPos <= pos { break }
+            pos = nextPos
+        }
+
+        if ns.length > 0 && ns.character(at: ns.length - 1) == 10 {
+            let extra = layoutManager.extraLineFragmentRect
+            if extra.height > 0 {
+                let y = extra.minY + textContainerInset.top
+                let isCurrent = (lineNumber == activeLine)
+                let attrs = isCurrent ? activeAttrs : normalAttrs
+                let label = "\(lineNumber)" as NSString
+                let sz = label.size(withAttributes: attrs)
+                label.draw(at: CGPoint(x: gutterWidth - sz.width - 7, y: y + (extra.height - sz.height) * 0.5), withAttributes: attrs)
+            }
+        }
+    }
+}
+
 struct NotepadTextView: UIViewRepresentable {
     let tabID: UUID
     @Binding var text: String
     let isRawMarkdownMode: Bool
+    let showLineNumbers: Bool
     let font: UIFont
     let wordWrap: Bool
     let autoIndent: Bool
@@ -178,15 +287,16 @@ struct NotepadTextView: UIViewRepresentable {
         Coordinator(self)
     }
 
-    func makeUIView(context: Context) -> UITextView {
-        let tv = UITextView()
+    func makeUIView(context: Context) -> LineNumberUITextView {
+        let tv = LineNumberUITextView()
         tv.delegate = context.coordinator
         tv.backgroundColor = .systemBackground
         tv.textColor = .label
         tv.allowsEditingTextAttributes = true
         tv.alwaysBounceVertical = true
         tv.keyboardDismissMode = .interactive
-        tv.textContainerInset = UIEdgeInsets(top: 16, left: 16, bottom: 32, right: 16)
+        tv.showLineNumbers = showLineNumbers
+        tv.updateGutterInset()
         tv.smartQuotesType = .no
         tv.smartDashesType = .no
         tv.smartInsertDeleteType = .no
@@ -215,10 +325,12 @@ struct NotepadTextView: UIViewRepresentable {
         return tv
     }
 
-    func updateUIView(_ tv: UITextView, context: Context) {
+    func updateUIView(_ tv: LineNumberUITextView, context: Context) {
         context.coordinator.parent = self
         controller.textView = tv
         controller.baseFont = font
+        tv.showLineNumbers = showLineNumbers
+        tv.updateGutterInset()
 
         let switchedTab = context.coordinator.lastTabID != tabID
         let fontChanged = context.coordinator.lastFont != font
@@ -334,12 +446,18 @@ struct NotepadTextView: UIViewRepresentable {
                 handleLiveShortcuts(in: textView)
             }
             syncMarkdownFrom(textView)
+            textView.setNeedsDisplay()
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
             let sel = textView.selectedRange
             parent.controller.selectedRange = sel
             parent.onSelectionChanged(sel)
+            textView.setNeedsDisplay()
+        }
+
+        func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            scrollView.setNeedsDisplay()
         }
 
         @objc func handleCheckboxTap(_ recognizer: UITapGestureRecognizer) {

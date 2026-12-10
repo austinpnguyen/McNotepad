@@ -73,6 +73,15 @@ struct MacTextView: NSViewRepresentable {
         scrollView.hasVerticalRuler = showLineNumbers
         scrollView.rulersVisible = showLineNumbers
 
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            forName: NSView.boundsDidChangeNotification,
+            object: scrollView.contentView,
+            queue: .main
+        ) { [weak ruler] _ in
+            ruler?.needsDisplay = true
+        }
+
         context.coordinator.lastTabID = tabID
         context.coordinator.lastFont = font
         context.coordinator.lastRawMode = isRawMarkdownMode
@@ -703,7 +712,8 @@ final class ProNotepadNSTextView: NSTextView {
     }
 }
 
-/// Sleek macOS-native Line Numbers ruler gutter (`View → Line Numbers`).
+/// Sleek Notepad++-grade macOS Line Numbers gutter (`View → Line Numbers`, ON by default).
+/// Highlights the active cursor line number in accent color and auto-tracks smooth 120Hz scroll.
 final class LineNumberRulerView: NSRulerView {
     weak var textView: NSTextView?
 
@@ -711,7 +721,7 @@ final class LineNumberRulerView: NSRulerView {
         self.textView = textView
         super.init(scrollView: textView.enclosingScrollView, orientation: .verticalRuler)
         clientView = textView
-        ruleThickness = 44
+        ruleThickness = 48
     }
 
     required init(coder: NSCoder) {
@@ -724,16 +734,25 @@ final class LineNumberRulerView: NSRulerView {
               let tc = tv.textContainer
         else { return }
 
-        NSColor.controlBackgroundColor.withAlphaComponent(0.45).setFill()
+        NSColor.controlBackgroundColor.withAlphaComponent(0.55).setFill()
         rect.fill()
 
-        NSColor.separatorColor.withAlphaComponent(0.45).setFill()
+        NSColor.separatorColor.withAlphaComponent(0.55).setFill()
         NSRect(x: bounds.maxX - 0.5, y: rect.minY, width: 0.5, height: rect.height).fill()
 
         let visibleRect = tv.visibleRect
         let glyphRange = lm.glyphRange(forBoundingRect: visibleRect, in: tc)
         let ns = tv.string as NSString
         let charRange = lm.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
+
+        // Determine active line number for accent highlight
+        let caretLoc = min(tv.selectedRange().location, ns.length)
+        var activeLine = 1
+        var c = 0
+        while c < caretLoc {
+            if ns.character(at: c) == 10 { activeLine += 1 }
+            c += 1
+        }
 
         var lineNumber = 1
         var idx = 0
@@ -742,28 +761,74 @@ final class LineNumberRulerView: NSRulerView {
             idx += 1
         }
 
-        let font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: font,
+        let normalFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
+        let activeFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
+        let normalAttrs: [NSAttributedString.Key: Any] = [
+            .font: normalFont,
             .foregroundColor: NSColor.tertiaryLabelColor,
         ]
+        let activeAttrs: [NSAttributedString.Key: Any] = [
+            .font: activeFont,
+            .foregroundColor: NSColor.controlAccentColor,
+        ]
+
+        // Handle completely empty document so line "1" still renders cleanly
+        if ns.length == 0 {
+            let extra = lm.extraLineFragmentRect
+            let h = extra.height > 0 ? extra.height : 20
+            let y = tv.textContainerOrigin.y - visibleRect.minY
+            NSColor.controlAccentColor.withAlphaComponent(0.08).setFill()
+            NSRect(x: 0, y: y, width: ruleThickness - 0.5, height: h).fill()
+            let label = "1" as NSString
+            let size = label.size(withAttributes: activeAttrs)
+            label.draw(at: NSPoint(x: ruleThickness - size.width - 10, y: y + (h - size.height) * 0.5), withAttributes: activeAttrs)
+            return
+        }
 
         var pos = charRange.location
-        while pos <= NSMaxRange(charRange) && pos <= ns.length {
-            let lineRange = ns.lineRange(for: NSRange(location: min(pos, max(0, ns.length - 1)), length: 0))
+        while pos <= NSMaxRange(charRange) && pos < ns.length {
+            let lineRange = ns.lineRange(for: NSRange(location: pos, length: 0))
             let lineGlyphRange = lm.glyphRange(forCharacterRange: lineRange, actualCharacterRange: nil)
-            let lineRect = lm.lineFragmentRect(forGlyphAt: lineGlyphRange.location, effectiveRange: nil, withoutAdditionalLayout: true)
-            let y = lineRect.minY + tv.textContainerOrigin.y - visibleRect.minY
-            let label = "\(lineNumber)" as NSString
-            let size = label.size(withAttributes: attrs)
-            label.draw(
-                at: NSPoint(x: ruleThickness - size.width - 10, y: y + (lineRect.height - size.height) * 0.5),
-                withAttributes: attrs
-            )
+            if lineGlyphRange.location < lm.numberOfGlyphs {
+                let lineRect = lm.lineFragmentRect(forGlyphAt: lineGlyphRange.location, effectiveRange: nil, withoutAdditionalLayout: true)
+                let y = lineRect.minY + tv.textContainerOrigin.y - visibleRect.minY
+                let isCurrent = (lineNumber == activeLine)
+                if isCurrent {
+                    NSColor.controlAccentColor.withAlphaComponent(0.08).setFill()
+                    NSRect(x: 0, y: y, width: ruleThickness - 0.5, height: lineRect.height).fill()
+                }
+                let attrs = isCurrent ? activeAttrs : normalAttrs
+                let label = "\(lineNumber)" as NSString
+                let size = label.size(withAttributes: attrs)
+                label.draw(
+                    at: NSPoint(x: ruleThickness - size.width - 10, y: y + (lineRect.height - size.height) * 0.5),
+                    withAttributes: attrs
+                )
+            }
             lineNumber += 1
-            if NSMaxRange(lineRange) <= pos { break }
-            pos = NSMaxRange(lineRange)
-            if pos >= ns.length { break }
+            let nextPos = NSMaxRange(lineRange)
+            if nextPos <= pos { break }
+            pos = nextPos
+        }
+
+        // Trailing empty line after a final '\n'
+        if ns.length > 0 && ns.character(at: ns.length - 1) == 10 {
+            let extra = lm.extraLineFragmentRect
+            if extra.height > 0 {
+                let y = extra.minY + tv.textContainerOrigin.y - visibleRect.minY
+                let isCurrent = (lineNumber == activeLine)
+                if isCurrent {
+                    NSColor.controlAccentColor.withAlphaComponent(0.08).setFill()
+                    NSRect(x: 0, y: y, width: ruleThickness - 0.5, height: extra.height).fill()
+                }
+                let attrs = isCurrent ? activeAttrs : normalAttrs
+                let label = "\(lineNumber)" as NSString
+                let size = label.size(withAttributes: attrs)
+                label.draw(
+                    at: NSPoint(x: ruleThickness - size.width - 10, y: y + (extra.height - size.height) * 0.5),
+                    withAttributes: attrs
+                )
+            }
         }
     }
 }

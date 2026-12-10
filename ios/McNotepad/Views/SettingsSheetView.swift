@@ -66,7 +66,8 @@ struct SettingsSheetView: View {
 
                 Section("Text Editing") {
                     Toggle("Word wrap", isOn: $store.settings.wordWrap)
-                    Toggle("Show status bar", isOn: $store.settings.showStatusBar)
+                    Toggle("Show line numbers (left margin)", isOn: $store.settings.showLineNumbers)
+                    Toggle("Show status bar (Ln, Col)", isOn: $store.settings.showStatusBar)
                     Toggle("Keyboard quick toolbar", isOn: $store.settings.showKeyboardToolbar)
                     Toggle("Auto-indent & checklist continue", isOn: $store.settings.autoIndent)
                     Toggle("Spell check & autocorrect", isOn: $store.settings.spellCheck)
