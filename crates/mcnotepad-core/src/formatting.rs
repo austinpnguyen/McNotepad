@@ -224,14 +224,44 @@ fn clear_formatting(buffer: &mut TextBuffer) {
                     break;
                 }
             }
+            // Strip numbered list prefix like "1. " or "12. "
+            let digits = s.bytes().take_while(|b| b.is_ascii_digit()).count();
+            if digits > 0 && s[digits..].starts_with(". ") {
+                s = s[digits + 2..].to_owned();
+            }
+            // Unwrap Markdown links `[label](url)` -> `label`
+            s = strip_markdown_links(&s);
             s = s.replace("**", "").replace("__", "").replace('`', "");
-            // Remove single italic markers cleanly when paired
             s = s.replace('*', "");
             s
         })
         .collect();
     let result = cleaned.join("\n");
-    let res_chars = result.chars().count();
-    buffer.replace_range(start, end, &result);
-    buffer.set_selection(start, start + res_chars);
+    if result != raw {
+        let res_chars = result.chars().count();
+        buffer.replace_range(start, end, &result);
+        buffer.set_selection(start, start + res_chars);
+    }
+}
+
+fn strip_markdown_links(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(open_b) = rest.find('[') {
+        out.push_str(&rest[..open_b]);
+        let after_open = &rest[open_b + 1..];
+        if let Some(mid) = after_open.find("](") {
+            let label = &after_open[..mid];
+            let after_mid = &after_open[mid + 2..];
+            if let Some(close_p) = after_mid.find(')') {
+                out.push_str(label);
+                rest = &after_mid[close_p + 1..];
+                continue;
+            }
+        }
+        out.push('[');
+        rest = after_open;
+    }
+    out.push_str(rest);
+    out
 }

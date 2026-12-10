@@ -48,10 +48,10 @@ pub struct EditorOutput {
     pub copied_text: Option<String>,
 }
 
-const PAD_LEFT: f32 = 22.0;
-const PAD_RIGHT: f32 = 22.0;
-const PAD_TOP: f32 = 16.0;
-const PAD_BOTTOM: f32 = 32.0;
+const PAD_LEFT: f32 = 26.0;
+const PAD_RIGHT: f32 = 26.0;
+const PAD_TOP: f32 = 18.0;
+const PAD_BOTTOM: f32 = 40.0;
 
 pub fn show_editor(
     ui: &mut egui::Ui,
@@ -61,6 +61,7 @@ pub fn show_editor(
     font_size: f32,
     word_wrap: bool,
     formatting_enabled: bool,
+    show_line_numbers: bool,
     tab_width: usize,
     auto_indent: bool,
     matches: &[MatchSpan],
@@ -74,9 +75,20 @@ pub fn show_editor(
     };
 
     let font_id = FontId::new(font_size, FontManager::editor_font_family());
-    let line_height = (font_size * 1.55).max(18.0);
+    let line_height = (font_size * 1.58).max(19.0);
     let viewport_size = ui.available_size();
-    let wrap_width = (viewport_size.x - PAD_LEFT - PAD_RIGHT - 16.0).max(80.0);
+    let gutter_width = if show_line_numbers {
+        let digits = doc.buffer.len_lines().max(1).to_string().len().max(2) as f32;
+        (digits * font_size * 0.68 + 26.0).max(46.0)
+    } else {
+        0.0
+    };
+    let text_left_pad = if show_line_numbers {
+        gutter_width + 14.0
+    } else {
+        PAD_LEFT
+    };
+    let wrap_width = (viewport_size.x - text_left_pad - PAD_RIGHT - 14.0).max(80.0);
 
     // Handle keyboard, text, and macOS IME events when the editor has focus (and no dialog blocks input)
     let editor_id = ui.make_persistent_id("mcnotepad_editor_canvas");
@@ -372,6 +384,33 @@ pub fn show_editor(
         // Background
         painter.rect_filled(canvas_rect, 0.0, palette.editor_bg);
 
+        // Optional clean Line Numbers gutter background + hairline divider
+        if show_line_numbers {
+            let gutter_rect = Rect::from_min_max(
+                canvas_rect.min,
+                Pos2::new(canvas_rect.min.x + gutter_width, canvas_rect.max.y),
+            );
+            painter.rect_filled(gutter_rect, 0.0, palette.status_bar_bg);
+            painter.line_segment(
+                [
+                    Pos2::new(gutter_rect.right(), canvas_rect.min.y),
+                    Pos2::new(gutter_rect.right(), canvas_rect.max.y),
+                ],
+                Stroke::new(1.0, palette.subtle_border),
+            );
+        }
+
+        // Subtle empty-document hint (vanishes immediately once user types)
+        if doc.buffer.is_empty() && state.ime_preedit.is_none() {
+            painter.text(
+                Pos2::new(canvas_rect.min.x + text_left_pad, canvas_rect.min.y + PAD_TOP),
+                egui::Align2::LEFT_TOP,
+                "Start typing…   ⌘F Find · ⌘B Bold · ⌘, Settings",
+                font_id.clone(),
+                palette.text_muted.linear_multiply(0.55),
+            );
+        }
+
         // Determine visible line range with small overscan
         let vis_top = (viewport.min.y - PAD_TOP - line_height * 2.0).max(0.0);
         let vis_bottom = (viewport.max.y - PAD_TOP + line_height * 2.0).max(0.0);
@@ -398,7 +437,46 @@ pub fn show_editor(
             let y = canvas_rect.min.y
                 + PAD_TOP
                 + line_top_y(line_idx, word_wrap, line_height, &state.line_y_offsets);
-            let line_pos = Pos2::new(canvas_rect.min.x + PAD_LEFT, y);
+            let line_pos = Pos2::new(canvas_rect.min.x + text_left_pad, y);
+
+            // Subtle active-line highlight for crisp pro readability
+            if line_idx == caret_line_0 && sel.is_empty() {
+                let row_h = if word_wrap {
+                    let next_y = line_top_y(line_idx + 1, true, line_height, &state.line_y_offsets);
+                    (next_y - line_top_y(line_idx, true, line_height, &state.line_y_offsets))
+                        .max(line_height)
+                } else {
+                    line_height
+                };
+                let hl_color = if palette.is_dark {
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 8)
+                } else {
+                    Color32::from_rgba_unmultiplied(0, 80, 180, 7)
+                };
+                painter.rect_filled(
+                    Rect::from_min_size(
+                        Pos2::new(canvas_rect.min.x + gutter_width, y - 2.0),
+                        Vec2::new(canvas_rect.width() - gutter_width, row_h),
+                    ),
+                    0.0,
+                    hl_color,
+                );
+            }
+
+            if show_line_numbers {
+                let num_color = if line_idx == caret_line_0 {
+                    palette.text_primary
+                } else {
+                    palette.text_muted
+                };
+                painter.text(
+                    Pos2::new(canvas_rect.min.x + gutter_width - 10.0, y + 1.0),
+                    egui::Align2::RIGHT_TOP,
+                    format!("{}", line_idx + 1),
+                    FontId::new((font_size * 0.85).max(10.0), FontManager::editor_font_family()),
+                    num_color,
+                );
+            }
 
             let line_start_char = doc.buffer.rope().line_to_char(line_idx);
             let line_len = doc.buffer.line_len_without_newline(line_idx);
@@ -905,12 +983,36 @@ fn build_markdown_layout_job(line: &str, font_size: f32, palette: &Palette) -> L
     };
     let syntax_fmt = egui::TextFormat {
         font_id: FontId::new(font_size, FontManager::editor_font_family()),
-        color: palette.text_muted,
+        color: palette.text_muted.linear_multiply(0.55),
+        ..Default::default()
+    };
+    let link_fmt = egui::TextFormat {
+        font_id: FontId::new(font_size, FontManager::editor_font_family()),
+        color: palette.accent,
+        underline: Stroke::new(1.0, palette.accent),
         ..Default::default()
     };
 
     let mut plain_start = i;
     while i < bytes.len() {
+        // Markdown Link `[label](url)`
+        if bytes[i] == b'[' {
+            if let Some(mid) = line[i + 1..].find("](") {
+                let label_end = i + 1 + mid;
+                if let Some(close_rel) = line[label_end + 2..].find(')') {
+                    let url_end = label_end + 2 + close_rel;
+                    if plain_start < i {
+                        job.append(&line[plain_start..i], 0.0, normal_fmt.clone());
+                    }
+                    job.append("[", 0.0, syntax_fmt.clone());
+                    job.append(&line[i + 1..label_end], 0.0, link_fmt.clone());
+                    job.append(&line[label_end..=url_end], 0.0, syntax_fmt.clone());
+                    i = url_end + 1;
+                    plain_start = i;
+                    continue;
+                }
+            }
+        }
         // Bold `**...**`
         if i + 1 < bytes.len() && bytes[i] == b'*' && bytes[i + 1] == b'*' {
             if let Some(rel_end) = line[i + 2..].find("**") {

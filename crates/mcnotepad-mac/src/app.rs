@@ -750,14 +750,27 @@ impl McNotepadApp {
                 self.settings.word_wrap = !self.settings.word_wrap;
                 self.settings.save();
             }
+            MenuAction::ToggleLineNumbers => {
+                self.settings.show_line_numbers = !self.settings.show_line_numbers;
+                self.settings.save();
+            }
             MenuAction::ToggleFormatting => {
                 self.settings.formatting_enabled = !self.settings.formatting_enabled;
                 self.settings.save();
             }
             MenuAction::Format(fmt_action) => {
+                let before_rev = self.active_doc().buffer.revision();
                 apply_format(&mut self.active_doc_mut().buffer, fmt_action);
+                let after_rev = self.active_doc().buffer.revision();
                 self.editor_state.scroll_to_caret = true;
-                self.session_dirty = true;
+                if after_rev != before_rev {
+                    self.session_dirty = true;
+                    if fmt_action == FormatAction::ClearFormatting {
+                        self.notify("Cleared formatting");
+                    }
+                } else if fmt_action == FormatAction::ClearFormatting {
+                    self.notify("No Markdown formatting on current line/selection");
+                }
             }
             MenuAction::SyncICloudNow => {
                 self.sync_icloud_push_dirty();
@@ -1266,6 +1279,7 @@ impl eframe::App for McNotepadApp {
                     let font_size = self.settings.effective_font_size();
                     let word_wrap = self.settings.word_wrap;
                     let formatting_enabled = self.settings.formatting_enabled;
+                    let show_line_numbers = self.settings.show_line_numbers;
                     let tab_width = self.settings.tab_width;
                     let auto_indent = self.settings.auto_indent;
                     let matches = self.find_state.matches.clone();
@@ -1281,6 +1295,7 @@ impl eframe::App for McNotepadApp {
                         font_size,
                         word_wrap,
                         formatting_enabled,
+                        show_line_numbers,
                         tab_width,
                         auto_indent,
                         &matches,

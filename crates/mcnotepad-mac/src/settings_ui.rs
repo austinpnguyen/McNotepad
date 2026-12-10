@@ -327,6 +327,19 @@ pub fn show_settings_view(
                     ui.separator();
                     ui.horizontal(|ui| {
                         ui.label(
+                            RichText::new("Show line numbers")
+                                .font(FontId::proportional(14.0))
+                                .color(palette.text_primary),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.checkbox(&mut settings.show_line_numbers, "").changed() {
+                                action = SettingsAction::Changed;
+                            }
+                        });
+                    });
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.label(
                             RichText::new("Formatting toolbar & Markdown styling")
                                 .font(FontId::proportional(14.0))
                                 .color(palette.text_primary),

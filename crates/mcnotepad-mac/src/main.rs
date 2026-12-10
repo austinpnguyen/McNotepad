@@ -2,6 +2,7 @@ mod app;
 mod editor;
 mod find_bar;
 mod fonts;
+mod icons;
 mod menu_bar;
 mod settings_ui;
 mod status_bar;

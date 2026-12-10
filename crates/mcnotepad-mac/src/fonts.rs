@@ -10,6 +10,10 @@ pub const EDITOR_FONT_FAMILY: &str = "mcnotepad_editor";
 pub const EDITOR_BOLD_FONT_FAMILY: &str = "mcnotepad_editor_bold";
 pub const EDITOR_ITALIC_FONT_FAMILY: &str = "mcnotepad_editor_italic";
 
+/// macOS ships static OTF SF Mono inside Terminal.app — dramatically crisper in GPU atlases
+/// than the uninstanced variable font `/System/Library/Fonts/SFNSMono.ttf`.
+const TERMINAL_FONTS: &str = "/System/Applications/Utilities/Terminal.app/Contents/Resources/Fonts";
+
 pub struct FontManager {
     db: Database,
     available_families: Vec<String>,
@@ -21,22 +25,25 @@ impl FontManager {
         let mut db = Database::new();
         db.load_system_fonts();
 
-        // Curated crisp macOS + Windows Notepad fonts at the top, followed by all installed families.
         let mut available_families = Vec::new();
         let apple_curated = [
-            ("SF Mono", "/System/Library/Fonts/SFNSMono.ttf"),
-            ("SF Pro", "/System/Library/Fonts/SFNS.ttf"),
-            ("SF Rounded", "/System/Library/Fonts/SFNSRounded.ttf"),
-            ("New York", "/System/Library/Fonts/NewYork.ttf"),
+            ("SF Mono", format!("{}/SF-Mono-Regular.otf", TERMINAL_FONTS)),
+            ("SF Pro", "/Library/Fonts/SF-Pro-Text-Regular.otf".to_owned()),
+            ("Menlo", "/System/Library/Fonts/Menlo.ttc".to_owned()),
+            ("New York", "/System/Library/Fonts/NewYork.ttf".to_owned()),
         ];
         for (name, path) in apple_curated {
-            if Path::new(path).exists() {
+            if Path::new(&path).exists() {
                 available_families.push(name.to_owned());
             }
         }
+        if !available_families.iter().any(|f| f == "SF Pro")
+            && Path::new("/System/Library/Fonts/SFNS.ttf").exists()
+        {
+            available_families.insert(0, "SF Pro".to_owned());
+        }
 
         let preferred = [
-            "Menlo",
             "Monaco",
             "Consolas",
             "JetBrains Mono",
@@ -95,7 +102,8 @@ impl FontManager {
         FontFamily::Name(Arc::from(EDITOR_ITALIC_FONT_FAMILY))
     }
 
-    /// Loads real macOS SF Pro for UI chrome and the user's selected font (+ Bold/Italic) for the editor.
+    /// Loads static Apple SF Pro Text for UI chrome and static SF Mono / user-selected font
+    /// (+ true static Bold & Italic faces) for razor-sharp Retina rendering.
     pub fn sync_editor_font(
         &mut self,
         ctx: &egui::Context,
@@ -110,21 +118,35 @@ impl FontManager {
 
         let mut defs = FontDefinitions::default();
 
-        // 1. Real Apple SF Pro for razor-sharp native macOS UI chrome (menus, tabs, status bar, settings)
-        if let Some((ui_bytes, ui_index)) = read_file_font("/System/Library/Fonts/SFNS.ttf", 0)
-            .or_else(|| self.load_font_bytes("Helvetica Neue", FontStyle::Regular))
-        {
+        // 1. Static SF Pro Text Regular for razor-sharp native macOS UI chrome (zero variable-font thinning!)
+        let ui_font = read_user_or_system_font("SF-Pro-Text-Regular.otf")
+            .or_else(|| self.query_fontdb("Helvetica Neue", FontStyle::Regular))
+            .or_else(|| read_file_font("/System/Library/Fonts/SFNS.ttf", 0));
+
+        if let Some((ui_bytes, ui_index)) = ui_font {
             let mut data = FontData::from_owned(ui_bytes);
             data.index = ui_index;
             defs.font_data
-                .insert("apple_sf_pro".to_owned(), Arc::new(data));
+                .insert("apple_sf_pro_ui".to_owned(), Arc::new(data));
             defs.families
                 .entry(FontFamily::Proportional)
                 .or_default()
-                .insert(0, "apple_sf_pro".to_owned());
+                .insert(0, "apple_sf_pro_ui".to_owned());
         }
 
-        // 2. Editor primary font (direct Apple system paths first so SF Mono / SF Pro / New York always load!)
+        // Vietnamese/Unicode fallback right after primary UI font
+        if let Some((uni_bytes, uni_index)) = read_file_font("/System/Library/Fonts/SFNS.ttf", 0) {
+            let mut data = FontData::from_owned(uni_bytes);
+            data.index = uni_index;
+            defs.font_data
+                .insert("apple_unicode_fallback".to_owned(), Arc::new(data));
+            defs.families
+                .entry(FontFamily::Proportional)
+                .or_default()
+                .insert(1, "apple_unicode_fallback".to_owned());
+        }
+
+        // 2. Editor primary static font
         let mut editor_chain = Vec::new();
         if let Some((bytes, index)) = self.load_font_bytes(family_name, style) {
             let mut data = FontData::from_owned(bytes);
@@ -133,18 +155,9 @@ impl FontManager {
                 .insert("editor_primary".to_owned(), Arc::new(data));
             editor_chain.push("editor_primary".to_owned());
         }
-
-        // Fallback to SF Pro (complete Vietnamese & Unicode glyphs) then Menlo
-        if let Some((fb_bytes, fb_index)) = read_file_font("/System/Library/Fonts/SFNS.ttf", 0)
-            .or_else(|| read_file_font("/System/Library/Fonts/Menlo.ttc", 0))
-        {
-            let mut data = FontData::from_owned(fb_bytes);
-            data.index = fb_index;
-            defs.font_data
-                .insert("editor_fallback_unicode".to_owned(), Arc::new(data));
-            editor_chain.push("editor_fallback_unicode".to_owned());
+        if defs.font_data.contains_key("apple_unicode_fallback") {
+            editor_chain.push("apple_unicode_fallback".to_owned());
         }
-
         if let Some(mono_defaults) = defs.families.get(&FontFamily::Monospace).cloned() {
             for name in mono_defaults {
                 if !editor_chain.contains(&name) {
@@ -152,23 +165,15 @@ impl FontManager {
                 }
             }
         }
-        if let Some(prop_defaults) = defs.families.get(&FontFamily::Proportional).cloned() {
-            for name in prop_defaults {
-                if !editor_chain.contains(&name) {
-                    editor_chain.push(name);
-                }
-            }
-        }
-
         defs.families
             .insert(Self::editor_font_family(), editor_chain.clone());
 
-        // 3. True Bold editor font variant for live Markdown `**bold**` & `# Heading`
+        // 3. True static Bold variant for `**bold**` and `# Headings`
         let mut bold_chain = Vec::new();
         if let Some((b_bytes, b_idx)) = self
             .load_font_bytes(family_name, FontStyle::Bold)
-            .or_else(|| self.load_font_bytes("Menlo", FontStyle::Bold))
-            .or_else(|| self.load_font_bytes("Helvetica Neue", FontStyle::Bold))
+            .or_else(|| read_file_font(&format!("{}/SF-Mono-Bold.otf", TERMINAL_FONTS), 0))
+            .or_else(|| self.query_fontdb("Menlo", FontStyle::Bold))
         {
             let mut data = FontData::from_owned(b_bytes);
             data.index = b_idx;
@@ -180,12 +185,14 @@ impl FontManager {
         defs.families
             .insert(Self::editor_bold_font_family(), bold_chain);
 
-        // 4. True Italic editor font variant for live Markdown `*italic*`
+        // 4. True static Italic variant for `*italic*`
         let mut italic_chain = Vec::new();
         if let Some((i_bytes, i_idx)) = self
             .load_font_bytes(family_name, FontStyle::Italic)
-            .or_else(|| read_file_font("/System/Library/Fonts/SFNSMonoItalic.ttf", 0))
-            .or_else(|| read_file_font("/System/Library/Fonts/SFNSItalic.ttf", 0))
+            .or_else(|| {
+                read_file_font(&format!("{}/SF-Mono-RegularItalic.otf", TERMINAL_FONTS), 0)
+            })
+            .or_else(|| self.query_fontdb("Menlo", FontStyle::Italic))
         {
             let mut data = FontData::from_owned(i_bytes);
             data.index = i_idx;
@@ -201,65 +208,51 @@ impl FontManager {
     }
 
     fn load_font_bytes(&self, family_name: &str, style: FontStyle) -> Option<(Vec<u8>, u32)> {
-        // Fast direct macOS system font resolution for Apple's dot-prefixed SF / New York families
         match (family_name, style) {
             ("SF Mono", FontStyle::Regular) => {
-                if let Some(f) = read_file_font("/System/Library/Fonts/SFNSMono.ttf", 0) {
-                    return Some(f);
-                }
-            }
-            ("SF Mono", FontStyle::Italic | FontStyle::BoldItalic) => {
-                if let Some(f) = read_file_font("/System/Library/Fonts/SFNSMonoItalic.ttf", 0) {
-                    return Some(f);
-                }
+                read_file_font(&format!("{}/SF-Mono-Regular.otf", TERMINAL_FONTS), 0)
+                    .or_else(|| read_user_or_system_font("SF-Mono-Regular.otf"))
+                    .or_else(|| self.query_fontdb("Menlo", FontStyle::Regular))
             }
             ("SF Mono", FontStyle::Bold) => {
-                // Menlo Bold matches SF Mono metrics closely when variable font bold axis isn't instanced
-                if let Some(f) = self.query_fontdb("Menlo", FontStyle::Bold) {
-                    return Some(f);
-                }
-                if let Some(f) = read_file_font("/System/Library/Fonts/SFNSMono.ttf", 0) {
-                    return Some(f);
-                }
+                read_file_font(&format!("{}/SF-Mono-Bold.otf", TERMINAL_FONTS), 0)
+                    .or_else(|| read_user_or_system_font("SF-Mono-Bold.otf"))
+                    .or_else(|| self.query_fontdb("Menlo", FontStyle::Bold))
+            }
+            ("SF Mono", FontStyle::Italic) => {
+                read_file_font(&format!("{}/SF-Mono-RegularItalic.otf", TERMINAL_FONTS), 0)
+                    .or_else(|| read_user_or_system_font("SF-Mono-RegularItalic.otf"))
+                    .or_else(|| self.query_fontdb("Menlo", FontStyle::Italic))
+            }
+            ("SF Mono", FontStyle::BoldItalic) => {
+                read_file_font(&format!("{}/SF-Mono-BoldItalic.otf", TERMINAL_FONTS), 0)
+                    .or_else(|| read_user_or_system_font("SF-Mono-BoldItalic.otf"))
+                    .or_else(|| self.query_fontdb("Menlo", FontStyle::BoldItalic))
             }
             ("SF Pro" | "SF Pro Text", FontStyle::Regular) => {
-                if let Some(f) = read_file_font("/System/Library/Fonts/SFNS.ttf", 0) {
-                    return Some(f);
-                }
-            }
-            ("SF Pro" | "SF Pro Text", FontStyle::Italic | FontStyle::BoldItalic) => {
-                if let Some(f) = read_file_font("/System/Library/Fonts/SFNSItalic.ttf", 0) {
-                    return Some(f);
-                }
+                read_user_or_system_font("SF-Pro-Text-Regular.otf")
+                    .or_else(|| self.query_fontdb("Helvetica Neue", FontStyle::Regular))
             }
             ("SF Pro" | "SF Pro Text", FontStyle::Bold) => {
-                if let Some(f) = self.query_fontdb("Helvetica Neue", FontStyle::Bold) {
-                    return Some(f);
-                }
-                if let Some(f) = read_file_font("/System/Library/Fonts/SFNS.ttf", 0) {
-                    return Some(f);
-                }
+                read_user_or_system_font("SF-Pro-Text-Semibold.otf")
+                    .or_else(|| read_user_or_system_font("SF-Pro-Text-Bold.otf"))
+                    .or_else(|| self.query_fontdb("Helvetica Neue", FontStyle::Bold))
             }
-            ("SF Rounded", _) => {
-                if let Some(f) = read_file_font("/System/Library/Fonts/SFNSRounded.ttf", 0) {
-                    return Some(f);
-                }
+            ("SF Pro" | "SF Pro Text", FontStyle::Italic) => {
+                read_user_or_system_font("SF-Pro-Text-RegularItalic.otf")
+                    .or_else(|| self.query_fontdb("Helvetica Neue", FontStyle::Italic))
+            }
+            ("SF Pro" | "SF Pro Text", FontStyle::BoldItalic) => {
+                read_user_or_system_font("SF-Pro-Text-BoldItalic.otf")
+                    .or_else(|| self.query_fontdb("Helvetica Neue", FontStyle::BoldItalic))
             }
             ("New York", FontStyle::Italic | FontStyle::BoldItalic) => {
-                if let Some(f) = read_file_font("/System/Library/Fonts/NewYorkItalic.ttf", 0) {
-                    return Some(f);
-                }
+                read_file_font("/System/Library/Fonts/NewYorkItalic.ttf", 0)
             }
-            ("New York", _) => {
-                if let Some(f) = read_file_font("/System/Library/Fonts/NewYork.ttf", 0) {
-                    return Some(f);
-                }
-            }
-            _ => {}
+            ("New York", _) => read_file_font("/System/Library/Fonts/NewYork.ttf", 0),
+            _ => self.query_fontdb(family_name, style),
         }
-
-        self.query_fontdb(family_name, style)
-            .or_else(|| read_file_font("/System/Library/Fonts/SFNSMono.ttf", 0))
+        .or_else(|| read_file_font(&format!("{}/SF-Mono-Regular.otf", TERMINAL_FONTS), 0))
     }
 
     fn query_fontdb(&self, family_name: &str, style: FontStyle) -> Option<(Vec<u8>, u32)> {
@@ -301,6 +294,20 @@ impl FontManager {
             }
         }
     }
+}
+
+fn read_user_or_system_font(filename: &str) -> Option<(Vec<u8>, u32)> {
+    if let Some(home) = std::env::var_os("HOME") {
+        let user_path = Path::new(&home).join("Library/Fonts").join(filename);
+        if let Ok(bytes) = fs::read(user_path) {
+            return Some((bytes, 0));
+        }
+    }
+    let sys_path = Path::new("/Library/Fonts").join(filename);
+    if let Ok(bytes) = fs::read(sys_path) {
+        return Some((bytes, 0));
+    }
+    None
 }
 
 fn read_file_font(path: &str, index: u32) -> Option<(Vec<u8>, u32)> {

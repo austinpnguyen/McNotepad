@@ -98,6 +98,7 @@ pub struct AppSettings {
     pub window_size: [f32; 2],
     pub icloud_sync_enabled: bool,
     pub formatting_enabled: bool,
+    pub show_line_numbers: bool,
 }
 
 impl Default for AppSettings {
@@ -119,6 +120,7 @@ impl Default for AppSettings {
             window_size: [1040.0, 700.0],
             icloud_sync_enabled: true,
             formatting_enabled: true,
+            show_line_numbers: false,
         }
     }
 }
