@@ -1,0 +1,37 @@
+# Rust build artifacts
+/target/
+**/*.rs.bk
+
+# macOS build outputs & bundles
+/dist/
+*.app/
+*.dmg
+*.icns
+
+# Xcode / iOS build outputs & local signing (NEVER commit personal Team IDs or UDIDs)
+ios/build/
+ios/DerivedData/
+ios/*.xcodeproj/
+ios/*.xcworkspace/
+ios/LocalSigning.xcconfig
+*.xcuserstate
+*.xcuserdatad
+*.mobileprovision
+*.p12
+*.cer
+
+# OS & editor files
+.DS_Store
+.AppleDouble
+.LSOverride
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
+
+# Environment / secrets
+.env
+.env.*
+*.pem
+*.key

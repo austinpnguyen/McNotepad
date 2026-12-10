@@ -1,0 +1,17 @@
+[package]
+name = "mcnotepad-mac"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "McNotepad"
+path = "src/main.rs"
+
+[dependencies]
+arboard = "3"
+dark-light = "2"
+eframe = "0.38"
+fontdb = "0.23"
+mcnotepad-core = { path = "../mcnotepad-core" }
+rfd = "0.17"

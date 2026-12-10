@@ -1,0 +1,112 @@
+import SwiftUI
+
+struct SettingsSheetView: View {
+    @ObservedObject var store: NoteStore
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Appearance") {
+                    Picker("App theme", selection: $store.settings.theme) {
+                        ForEach(AppThemeOption.allCases) { opt in
+                            Text(opt.rawValue).tag(opt)
+                        }
+                    }
+
+                    Picker("Left tab bar default", selection: $store.settings.defaultRailMode) {
+                        ForEach(LeftRailMode.allCases) { mode in
+                            Text(mode.rawValue).tag(mode)
+                        }
+                    }
+                    .onChange(of: store.settings.defaultRailMode) { _, newValue in
+                        store.railMode = newValue
+                    }
+                }
+
+                Section("Font") {
+                    Picker("Family", selection: $store.settings.font) {
+                        ForEach(EditorFontOption.allCases) { opt in
+                            Text(opt.rawValue).tag(opt)
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("Size")
+                            Spacer()
+                            Text("\(Int(store.settings.fontSize)) pt")
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                        Slider(value: $store.settings.fontSize, in: 11...28, step: 1)
+                    }
+
+                    // Live Font Preview (exact Windows 11 Notepad preview style)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Preview")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text("The quick brown fox jumps over the lazy dog.\nXin chào Việt Nam! 0123456789")
+                            .font(Font(store.settings.font.uiFont(size: CGFloat(store.settings.fontSize))))
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color(.tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
+                    }
+                    .padding(.vertical, 4)
+                }
+
+                Section("Text Editing") {
+                    Toggle("Word wrap", isOn: $store.settings.wordWrap)
+                    Toggle("Show status bar", isOn: $store.settings.showStatusBar)
+                    Toggle("Keyboard quick toolbar", isOn: $store.settings.showKeyboardToolbar)
+                    Toggle("Auto-indent & checklist continue", isOn: $store.settings.autoIndent)
+                    Toggle("Spell check & autocorrect", isOn: $store.settings.spellCheck)
+                }
+
+                Section("Trash") {
+                    HStack {
+                        Text("Items in Trash")
+                        Spacer()
+                        Text("\(store.trashedTabs.count)")
+                            .foregroundStyle(.secondary)
+                    }
+                    if !store.trashedTabs.isEmpty {
+                        Button("Empty Trash", role: .destructive) {
+                            store.emptyTrash()
+                        }
+                    }
+                }
+
+                Section("About McNotepad") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("McNotepad 1.0.0")
+                            .font(.headline)
+                        Text("Fast, plain-text Notes replacement for iPhone with left-side tabs and Windows 11 Notepad features.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 2)
+
+                    Button("Reset settings to defaults", role: .destructive) {
+                        store.resetSettings()
+                    }
+                }
+            }
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") {
+                        store.saveNow()
+                        dismiss()
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
+            .onChange(of: store.settings) { _, _ in
+                store.scheduleSave()
+            }
+        }
+    }
+}

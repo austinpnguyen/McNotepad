@@ -1,0 +1,441 @@
+import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
+
+struct ContentView: View {
+    @ObservedObject var store: NoteStore
+    @StateObject private var editorController = NotepadEditorController()
+    @State private var findState = FindReplaceState()
+    @State private var showSettings = false
+    @State private var showGoToLine = false
+    @State private var goToLineText = ""
+    @State private var renameTarget: NoteTab?
+    @State private var renameText = ""
+    @State private var showImporter = false
+    @State private var shareItem: ShareFileItem?
+
+    var body: some View {
+        HStack(spacing: 0) {
+            // LEFT-SIDE TAB RAIL (Signature iPhone Notes replacement layout!)
+            if store.railMode != .hidden {
+                LeftTabRailView(
+                    store: store,
+                    onOpenSettings: { showSettings = true },
+                    onRenameRequest: { tab in
+                        renameTarget = tab
+                        renameText = tab.customTitle ?? tab.displayTitle
+                    },
+                    onExportRequest: { tab in
+                        if let url = store.exportURL(for: tab) {
+                            shareItem = ShareFileItem(url: url)
+                        }
+                    }
+                )
+                .transition(.move(edge: .leading))
+            }
+
+            // MAIN NOTEPAD EDITOR COLUMN
+            VStack(spacing: 0) {
+                topToolbar
+
+                if findState.isPresented {
+                    FindReplaceBar(
+                        state: $findState,
+                        onFindNext: findNext,
+                        onFindPrev: findPrev,
+                        onReplaceOne: replaceCurrentMatch,
+                        onReplaceAll: replaceAllMatches,
+                        onClose: {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                findState.isPresented = false
+                                findState.matches = []
+                                findState.activeMatchIndex = nil
+                            }
+                        }
+                    )
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
+
+                if let tab = store.activeTab {
+                    let contentBinding = Binding<String>(
+                        get: { store.activeTab?.content ?? "" },
+                        set: { newValue in
+                            store.updateContent(for: tab.id, content: newValue)
+                            if findState.isPresented {
+                                findState.recomputeMatches(in: newValue)
+                            }
+                        }
+                    )
+
+                    NotepadTextView(
+                        tabID: tab.id,
+                        text: contentBinding,
+                        font: store.settings.font.uiFont(size: store.settings.effectiveFontSize),
+                        wordWrap: store.settings.wordWrap,
+                        autoIndent: store.settings.autoIndent,
+                        spellCheck: store.settings.spellCheck,
+                        showKeyboardToolbar: store.settings.showKeyboardToolbar,
+                        findMatches: findState.matches,
+                        activeMatchIndex: findState.activeMatchIndex,
+                        controller: editorController,
+                        onFindTapped: {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                findState.isPresented.toggle()
+                                if findState.isPresented, let text = store.activeTab?.content {
+                                    findState.recomputeMatches(in: text)
+                                }
+                            }
+                        },
+                        onSelectionChanged: { range in
+                            store.updateCursor(for: tab.id, location: range.location)
+                        }
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay(alignment: .leading) {
+                        // Subtle swipe-open edge grabber when in Focus Mode (rail hidden)
+                        if store.railMode == .hidden {
+                            Color.clear
+                                .frame(width: 18)
+                                .contentShape(Rectangle())
+                                .gesture(
+                                    DragGesture(minimumDistance: 16)
+                                        .onEnded { value in
+                                            if value.translation.width > 24 {
+                                                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                                    store.railMode = .rail
+                                                }
+                                            }
+                                        }
+                                )
+                        }
+                    }
+
+                    if store.settings.showStatusBar {
+                        StatusFooterView(
+                            tab: tab,
+                            selectionRange: editorController.selectedRange,
+                            zoomPercent: store.settings.zoomPercent,
+                            onTapGoToLine: {
+                                let pos = tab.lineAndColumn(forUtf16Offset: editorController.selectedRange.location)
+                                goToLineText = "\(pos.line)"
+                                showGoToLine = true
+                            },
+                            onSelectLineEnding: { style in
+                                store.setLineEnding(for: tab.id, style: style)
+                            },
+                            onSelectEncoding: { enc in
+                                store.setEncoding(for: tab.id, style: enc)
+                            },
+                            onZoomIn: {
+                                store.settings.zoomIn()
+                                store.scheduleSave()
+                            },
+                            onZoomOut: {
+                                store.settings.zoomOut()
+                                store.scheduleSave()
+                            },
+                            onResetZoom: {
+                                store.settings.resetZoom()
+                                store.scheduleSave()
+                            }
+                        )
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(.systemBackground))
+        }
+        .preferredColorScheme(store.settings.theme.colorScheme)
+        .sheet(isPresented: $showSettings) {
+            SettingsSheetView(store: store)
+        }
+        .sheet(item: $shareItem) { item in
+            ActivityShareSheet(items: [item.url])
+        }
+        .fileImporter(
+            isPresented: $showImporter,
+            allowedContentTypes: [.plainText, .text, .utf8PlainText],
+            allowsMultipleSelection: true
+        ) { result in
+            if case .success(let urls) = result {
+                for url in urls {
+                    store.importFile(from: url)
+                }
+            }
+        }
+        .alert("Go to Line", isPresented: $showGoToLine) {
+            TextField("Line number", text: $goToLineText)
+                .keyboardType(.numberPad)
+            Button("Go") {
+                if let tab = store.activeTab, let line = Int(goToLineText.trimmingCharacters(in: .whitespaces)), line >= 1 {
+                    let offset = tab.utf16Offset(forLine1Based: line)
+                    editorController.selectAndScroll(to: NSRange(location: offset, length: 0))
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            if let tab = store.activeTab {
+                Text("Enter a line number between 1 and \(tab.lineCount).")
+            }
+        }
+        .alert("Rename Tab", isPresented: Binding(
+            get: { renameTarget != nil },
+            set: { if !$0 { renameTarget = nil } }
+        )) {
+            TextField("Tab title (blank = auto)", text: $renameText)
+            Button("Save") {
+                if let target = renameTarget {
+                    store.renameTab(target.id, newTitle: renameText)
+                }
+                renameTarget = nil
+            }
+            Button("Cancel", role: .cancel) {
+                renameTarget = nil
+            }
+        }
+        .onChange(of: findState.query) { _, _ in recomputeFind() }
+        .onChange(of: findState.caseSensitive) { _, _ in recomputeFind() }
+        .onChange(of: findState.wholeWord) { _, _ in recomputeFind() }
+        .onChange(of: findState.useRegex) { _, _ in recomputeFind() }
+        .onChange(of: store.activeTabID) { _, _ in recomputeFind() }
+    }
+
+    private var topToolbar: some View {
+        HStack(spacing: 10) {
+            // Cycles Left Tab Rail: Compact Rail -> Expanded List -> Focus Mode
+            Button {
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                    store.railMode = store.railMode.next
+                }
+            } label: {
+                Image(systemName: sidebarIconName)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(store.railMode == .hidden ? Color.accentColor : Color.primary)
+                    .frame(width: 30, height: 30)
+                    .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 7))
+            }
+            .buttonStyle(.plain)
+
+            if let tab = store.activeTab {
+                Button {
+                    renameTarget = tab
+                    renameText = tab.customTitle ?? tab.displayTitle
+                } label: {
+                    HStack(spacing: 4) {
+                        if tab.isPinned {
+                            Image(systemName: "pin.fill")
+                                .font(.system(size: 10))
+                                .foregroundStyle(Color.accentColor)
+                        }
+                        Text(tab.displayTitle)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+
+            Spacer(minLength: 4)
+
+            if store.railMode == .hidden {
+                Button {
+                    _ = store.createNewTab()
+                } label: {
+                    Image(systemName: "square.and.pencil")
+                        .font(.system(size: 16))
+                        .frame(width: 28, height: 28)
+                }
+                .buttonStyle(.plain)
+            }
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    findState.isPresented.toggle()
+                    recomputeFind()
+                }
+            } label: {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(findState.isPresented ? Color.accentColor : Color.primary)
+                    .frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+
+            Menu {
+                if let tab = store.activeTab {
+                    Section {
+                        Button("New Tab", systemImage: "plus") {
+                            _ = store.createNewTab()
+                        }
+                        Button("Import .txt / .md", systemImage: "square.and.arrow.down") {
+                            showImporter = true
+                        }
+                        Button("Export / Share .txt", systemImage: "square.and.arrow.up") {
+                            if let url = store.exportURL(for: tab) {
+                                shareItem = ShareFileItem(url: url)
+                            }
+                        }
+                        Button("Print", systemImage: "printer") {
+                            printTab(tab)
+                        }
+                    }
+
+                    Section {
+                        Button("Find & Replace", systemImage: "arrow.left.arrow.right") {
+                            withAnimation {
+                                findState.isPresented = true
+                                findState.showReplace = true
+                                recomputeFind()
+                            }
+                        }
+                        Button("Go to Line...", systemImage: "arrow.right.to.line") {
+                            let pos = tab.lineAndColumn(forUtf16Offset: editorController.selectedRange.location)
+                            goToLineText = "\(pos.line)"
+                            showGoToLine = true
+                        }
+                        Button("Insert Time/Date (F5)", systemImage: "clock") {
+                            editorController.insertText(NoteTab.currentTimestampString())
+                        }
+                    }
+
+                    Section {
+                        Button {
+                            store.settings.wordWrap.toggle()
+                            store.scheduleSave()
+                        } label: {
+                            Label(
+                                store.settings.wordWrap ? "Word Wrap: On" : "Word Wrap: Off",
+                                systemImage: store.settings.wordWrap ? "checkmark.circle.fill" : "circle"
+                            )
+                        }
+                        Button {
+                            store.togglePin(tab.id)
+                        } label: {
+                            Label(tab.isPinned ? "Unpin Tab" : "Pin Tab", systemImage: tab.isPinned ? "pin.slash" : "pin")
+                        }
+                        Button("Settings", systemImage: "gearshape") {
+                            showSettings = true
+                        }
+                    }
+
+                    Section {
+                        Button("Move to Trash", systemImage: "trash", role: .destructive) {
+                            withAnimation {
+                                store.moveTabToTrash(tab.id)
+                            }
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 17))
+                    .frame(width: 28, height: 28)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Color(.systemBackground))
+        .overlay(alignment: .bottom) {
+            Divider()
+        }
+    }
+
+    private var sidebarIconName: String {
+        switch store.railMode {
+        case .rail: return "sidebar.left"
+        case .expanded: return "sidebar.leading"
+        case .hidden: return "sidebar.squares.left"
+        }
+    }
+
+    private func recomputeFind() {
+        guard let text = store.activeTab?.content else { return }
+        findState.recomputeMatches(in: text)
+    }
+
+    private func findNext() {
+        recomputeFind()
+        guard !findState.matches.isEmpty else { return }
+        let nextIdx: Int
+        if let cur = findState.activeMatchIndex {
+            nextIdx = (cur + 1) % findState.matches.count
+        } else {
+            nextIdx = 0
+        }
+        findState.activeMatchIndex = nextIdx
+        editorController.selectAndScroll(to: findState.matches[nextIdx])
+    }
+
+    private func findPrev() {
+        recomputeFind()
+        guard !findState.matches.isEmpty else { return }
+        let prevIdx: Int
+        if let cur = findState.activeMatchIndex {
+            prevIdx = (cur - 1 + findState.matches.count) % findState.matches.count
+        } else {
+            prevIdx = findState.matches.count - 1
+        }
+        findState.activeMatchIndex = prevIdx
+        editorController.selectAndScroll(to: findState.matches[prevIdx])
+    }
+
+    private func replaceCurrentMatch() {
+        guard let tab = store.activeTab,
+              let idx = findState.activeMatchIndex,
+              idx < findState.matches.count
+        else { return }
+
+        let range = findState.matches[idx]
+        let mutable = NSMutableString(string: tab.content)
+        if range.location + range.length <= mutable.length {
+            mutable.replaceCharacters(in: range, with: findState.replacement)
+            store.updateContent(for: tab.id, content: mutable as String)
+            recomputeFind()
+            if !findState.matches.isEmpty {
+                let nextIdx = min(idx, findState.matches.count - 1)
+                findState.activeMatchIndex = nextIdx
+                editorController.selectAndScroll(to: findState.matches[nextIdx])
+            }
+        }
+    }
+
+    private func replaceAllMatches() {
+        guard let tab = store.activeTab, !findState.matches.isEmpty else { return }
+        let mutable = NSMutableString(string: tab.content)
+        for range in findState.matches.reversed() {
+            if range.location + range.length <= mutable.length {
+                mutable.replaceCharacters(in: range, with: findState.replacement)
+            }
+        }
+        store.updateContent(for: tab.id, content: mutable as String)
+        recomputeFind()
+    }
+
+    private func printTab(_ tab: NoteTab) {
+        let controller = UIPrintInteractionController.shared
+        let info = UIPrintInfo(dictionary: nil)
+        info.outputType = .general
+        info.jobName = tab.displayTitle
+        controller.printInfo = info
+        let formatter = UISimpleTextPrintFormatter(text: tab.content)
+        formatter.font = store.settings.font.uiFont(size: 12)
+        controller.printFormatter = formatter
+        controller.present(animated: true)
+    }
+}
+
+private struct ShareFileItem: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
+private struct ActivityShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
