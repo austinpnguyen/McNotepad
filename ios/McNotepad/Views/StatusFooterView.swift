@@ -1,5 +1,7 @@
 import SwiftUI
 
+/// Floating Liquid Glass micro-HUD capsule for iPhone (replaces the cramped gray bar):
+/// Shows crisp live `Ln · Col`, word count, and interactive Zoom / EOL / Encoding menu cleanly.
 struct StatusFooterView: View {
     let tab: NoteTab
     let selectionRange: NSRange
@@ -14,91 +16,76 @@ struct StatusFooterView: View {
 
     var body: some View {
         let pos = tab.lineAndColumn(forUtf16Offset: selectionRange.location)
-        let totalChars = tab.characterCountExcludingNewlines
 
         HStack(spacing: 8) {
             Button(action: onTapGoToLine) {
-                Text("Ln \(pos.line), Col \(pos.col)")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    Text("Ln \(pos.line)")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(.primary)
+                    Text("·")
+                        .foregroundStyle(.tertiary)
+                    Text("Col \(pos.col)")
+                        .foregroundStyle(.secondary)
+                }
+                .font(.system(size: 12, design: .monospaced))
             }
             .buttonStyle(.plain)
 
-            Text("·")
-                .foregroundStyle(.tertiary)
-
-            if selectionRange.length > 0 {
-                Text("\(selectionRange.length)/\(totalChars) ch")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-            } else {
-                Text("\(totalChars) ch · \(tab.wordCount) w")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 4)
+            Divider().frame(height: 12)
 
             Menu {
-                Button("Zoom In", systemImage: "plus.magnifyingglass", action: onZoomIn)
-                Button("Zoom Out", systemImage: "minus.magnifyingglass", action: onZoomOut)
-                Button("Reset (100%)", systemImage: "1.magnifyingglass", action: onResetZoom)
-            } label: {
-                Text("\(zoomPercent)%")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
-            }
-
-            Menu {
-                ForEach(LineEndingStyle.allCases) { style in
-                    Button {
-                        onSelectLineEnding(style)
-                    } label: {
-                        if style == tab.lineEnding {
-                            Label(style.rawValue, systemImage: "checkmark")
-                        } else {
-                            Text(style.rawValue)
+                Section("Document") {
+                    Text("\(tab.characterCountExcludingNewlines) chars · \(tab.wordCount) words · \(tab.lineCount) lines")
+                }
+                Section("Zoom (\(zoomPercent)%)") {
+                    Button("Zoom In", systemImage: "plus.magnifyingglass", action: onZoomIn)
+                    Button("Zoom Out", systemImage: "minus.magnifyingglass", action: onZoomOut)
+                    Button("Reset (100%)", systemImage: "1.magnifyingglass", action: onResetZoom)
+                }
+                Section("Line Ending (\(tab.lineEnding.shortLabel))") {
+                    ForEach(LineEndingStyle.allCases) { style in
+                        Button {
+                            onSelectLineEnding(style)
+                        } label: {
+                            if style == tab.lineEnding {
+                                Label(style.rawValue, systemImage: "checkmark")
+                            } else {
+                                Text(style.rawValue)
+                            }
                         }
                     }
                 }
-            } label: {
-                Text(tab.lineEnding.shortLabel)
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.secondary)
-            }
-
-            Menu {
-                ForEach(TextEncodingStyle.allCases) { enc in
-                    Button {
-                        onSelectEncoding(enc)
-                    } label: {
-                        if enc == tab.encoding {
-                            Label(enc.rawValue, systemImage: "checkmark")
-                        } else {
-                            Text(enc.rawValue)
+                Section("Encoding (\(tab.encoding.shortLabel))") {
+                    ForEach(TextEncodingStyle.allCases) { enc in
+                        Button {
+                            onSelectEncoding(enc)
+                        } label: {
+                            if enc == tab.encoding {
+                                Label(enc.rawValue, systemImage: "checkmark")
+                            } else {
+                                Text(enc.rawValue)
+                            }
                         }
                     }
                 }
+                Divider()
+                Button("Hide Status Pill", systemImage: "eye.slash", action: onHideStatusBar)
             } label: {
-                Text(tab.encoding.shortLabel)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    Text("\(tab.wordCount)w")
+                        .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                        .foregroundStyle(.secondary)
+                    Text(tab.lineEnding.shortLabel)
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                }
+                .frame(minHeight: 30)
+                .contentShape(Rectangle())
             }
-
-            Button(action: onHideStatusBar) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-                    .frame(width: 18, height: 18)
-            }
-            .buttonStyle(.plain)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(Color(.secondarySystemBackground))
-        .overlay(alignment: .top) {
-            Divider()
-        }
+        .padding(.horizontal, 14)
+        .frame(height: 44)
+        .iosGlassCapsule()
     }
 }

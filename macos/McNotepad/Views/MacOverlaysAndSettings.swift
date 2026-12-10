@@ -1,6 +1,109 @@
 import SwiftUI
 
-/// Floating frosted-glass Windows 11 Find & Replace pill powered by Rust regex search.
+/// Apple Notes-inspired visual `Aa` Format Popover for macOS.
+struct MacFormatPopover: View {
+    @ObservedObject var store: MacDocumentStore
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            // Typography hierarchy cards
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Style")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+
+                HStack(spacing: 6) {
+                    styleTile("Title", size: 17, weight: .bold) { store.setHeading(level: 1) }
+                    styleTile("Heading", size: 14.5, weight: .bold) { store.setHeading(level: 2) }
+                    styleTile("Sub", size: 13, weight: .semibold) { store.setHeading(level: 3) }
+                    styleTile("Body", size: 13, weight: .regular) { store.setHeading(level: 0) }
+                }
+            }
+
+            Divider().opacity(0.5)
+
+            // Inline styles
+            HStack(spacing: 6) {
+                formatButton("bold", title: "Bold", shortcut: "⌘B") { store.toggleBold() }
+                formatButton("italic", title: "Italic", shortcut: "⌘I") { store.toggleItalic() }
+                formatButton("underline", title: "Underline", shortcut: "⌘U") { store.toggleUnderline() }
+                formatButton("chevron.left.forwardslash.chevron.right", title: "Code", shortcut: nil) { store.toggleInlineCode() }
+            }
+
+            // Block styles
+            HStack(spacing: 6) {
+                formatButton("checkmark.circle", title: "Checklist", shortcut: nil) { store.toggleChecklist() }
+                formatButton("list.bullet", title: "Bullet", shortcut: nil) { store.toggleBulletList() }
+                formatButton("text.quote", title: "Quote", shortcut: nil) { store.toggleQuote() }
+                formatButton("link", title: "Link", shortcut: "⌘K") {
+                    dismiss()
+                    store.showInsertLinkSheet = true
+                }
+            }
+
+            Divider().opacity(0.5)
+
+            Button {
+                store.clearFormatting()
+                dismiss()
+            } label: {
+                HStack {
+                    Image(systemName: "eraser")
+                        .font(.system(size: 12))
+                    Text("Clear Formatting")
+                        .font(.system(size: 12.5, weight: .medium))
+                    Spacer()
+                }
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(14)
+        .frame(width: 288)
+    }
+
+    private func styleTile(_ label: String, size: CGFloat, weight: Font.Weight, action: @escaping () -> Void) -> some View {
+        Button {
+            action()
+            dismiss()
+        } label: {
+            Text(label)
+                .font(.system(size: size, weight: weight))
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity)
+                .frame(height: 36)
+                .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func formatButton(_ symbol: String, title: String, shortcut: String?, action: @escaping () -> Void) -> some View {
+        Button {
+            action()
+        } label: {
+            VStack(spacing: 3) {
+                Image(systemName: symbol)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(.primary)
+                Text(title)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 44)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        .help(shortcut.map { "\(title) (\($0))" } ?? title)
+    }
+}
+
+/// Floating Liquid Glass Find & Replace card powered by Rust regex search.
 struct MacFindBar: View {
     @ObservedObject var store: MacDocumentStore
     @FocusState private var findFocused: Bool
@@ -19,8 +122,12 @@ struct MacFindBar: View {
                 }
                 .buttonStyle(.borderless)
 
-                TextField("Find", text: $store.findQuery)
-                    .textFieldStyle(.roundedBorder)
+                TextField("Find in note…", text: $store.findQuery)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
                     .frame(width: 200)
                     .focused($findFocused)
                     .onSubmit { store.findNext() }
@@ -60,8 +167,12 @@ struct MacFindBar: View {
             if store.showReplaceRow {
                 HStack(spacing: 6) {
                     Spacer().frame(width: 20)
-                    TextField("Replace", text: $store.replaceQuery)
-                        .textFieldStyle(.roundedBorder)
+                    TextField("Replace with…", text: $store.replaceQuery)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
                         .frame(width: 200)
 
                     Button("Replace") { store.replaceCurrentMatch() }
@@ -85,12 +196,7 @@ struct MacFindBar: View {
             }
         }
         .padding(12)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.14), radius: 14, y: 6)
+        .macGlassCard(cornerRadius: 15)
         .onAppear { findFocused = true }
         .onChange(of: store.findQuery) { _, _ in store.recomputeFindMatches() }
         .onChange(of: store.findCaseSensitive) { _, _ in store.recomputeFindMatches() }
@@ -105,21 +211,18 @@ struct MacFindBar: View {
     }
 
     private func optionPill(_ title: String, help: String, isOn: Binding<Bool>) -> some View {
-        Button {
+        let tint = store.settings.accentPalette.swiftUIColor
+        return Button {
             isOn.wrappedValue.toggle()
         } label: {
             Text(title)
                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                .foregroundStyle(isOn.wrappedValue ? Color.accentColor : Color.secondary)
+                .foregroundStyle(isOn.wrappedValue ? tint : Color.secondary)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
                 .background(
-                    RoundedRectangle(cornerRadius: 5)
-                        .fill(isOn.wrappedValue ? Color.accentColor.opacity(0.16) : Color.clear)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 5)
-                        .stroke(isOn.wrappedValue ? Color.accentColor : Color(nsColor: .separatorColor), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(isOn.wrappedValue ? tint.opacity(0.15) : Color.primary.opacity(0.04))
                 )
         }
         .buttonStyle(.plain)
@@ -137,22 +240,23 @@ struct MacTagPopover: View {
         ("Bold", "**bold**", "bold", "**bold**"),
         ("Italic", "*italic*", "italic", "*italic*"),
         ("Inline Code", "`code`", "chevron.left.forwardslash.chevron.right", "`code`"),
-        ("Checklist", "- [ ] Task", "checklist", "- [ ] "),
+        ("Checklist", "- [ ] Task", "checkmark.circle", "- [ ] "),
         ("Bullet List", "- Item", "list.bullet", "- "),
         ("Quote", "> Quote", "text.quote", "> "),
         ("Code Block", "```code```", "terminal", "```\n\n```\n"),
         ("Table", "2-column", "tablecells", "| Column 1 | Column 2 |\n| --- | --- |\n| Value 1 | Value 2 |\n"),
         ("Meeting Notes", "Template", "person.2", "# Meeting Notes\n\n## Agenda\n- \n\n## Action Items\n- [ ] \n"),
-        ("Daily To-Do", "Template", "checkmark.square", "# Today\n- [ ] Priority 1\n- [ ] Priority 2\n- [ ] Priority 3\n"),
+        ("Daily To-Do", "Template", "checklist", "# Today\n- [ ] Priority 1\n- [ ] Priority 2\n- [ ] Priority 3\n"),
     ]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Insert Markdown Tag or Template")
-                .font(.headline)
+            Text("Templates & Tags")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.secondary)
                 .padding(.bottom, 2)
 
-            LazyVGrid(columns: [GridItem(.fixed(156)), GridItem(.fixed(156))], spacing: 8) {
+            LazyVGrid(columns: [GridItem(.fixed(156)), GridItem(.fixed(156))], spacing: 7) {
                 ForEach(tags, id: \.0) { item in
                     Button {
                         onInsert(item.3)
@@ -160,21 +264,22 @@ struct MacTagPopover: View {
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: item.2)
-                                .foregroundStyle(Color.accentColor)
+                                .font(.system(size: 13))
+                                .foregroundStyle(.tint)
                                 .frame(width: 18)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(item.0)
-                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .font(.system(size: 12.5, weight: .medium))
                                     .foregroundStyle(.primary)
                                 Text(item.1)
                                     .font(.system(size: 10.5, design: .monospaced))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(.tertiary)
                             }
                             Spacer(minLength: 0)
                         }
                         .padding(.horizontal, 9)
                         .padding(.vertical, 7)
-                        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
                     }
                     .buttonStyle(.plain)
                 }
@@ -292,9 +397,32 @@ struct MacSettingsView: View {
                         Text(opt.rawValue).tag(opt)
                     }
                 }
-                Toggle("Restore tabs & unsaved notes on startup", isOn: $store.settings.restoreSession)
-                Toggle("Show formatting toolbar", isOn: $store.settings.showFormattingBar)
-                Toggle("Show status bar", isOn: $store.settings.showStatusBar)
+
+                LabeledContent("Accent Color") {
+                    HStack(spacing: 10) {
+                        ForEach(MacAccentPalette.allCases) { pal in
+                            Button {
+                                store.settings.accentPalette = pal
+                            } label: {
+                                ZStack {
+                                    Circle()
+                                        .fill(pal.swiftUIColor)
+                                        .frame(width: 20, height: 20)
+                                    if store.settings.accentPalette == pal {
+                                        Circle()
+                                            .strokeBorder(.white, lineWidth: 2)
+                                            .frame(width: 14, height: 14)
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .help(pal.rawValue)
+                        }
+                    }
+                }
+
+                Toggle("Restore open notes on startup", isOn: $store.settings.restoreSession)
+                Toggle("Show floating Status HUD (Ln · Col)", isOn: $store.settings.showStatusBar)
 
                 Section {
                     Button("Reset All Settings to Defaults", role: .destructive) {
@@ -333,14 +461,14 @@ struct MacSettingsView: View {
                         .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
                         .overlay(
                             RoundedRectangle(cornerRadius: 8)
-                                .stroke(Color(nsColor: .separatorColor), lineWidth: 1)
+                                .stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 0.8)
                         )
                 }
 
                 Section("Editor") {
                     Toggle("Word Wrap", isOn: $store.settings.wordWrap)
-                    Toggle("Show Line Numbers (left gutter)", isOn: $store.settings.showLineNumbers)
-                    Toggle("Show Column Ruler (top guide)", isOn: $store.settings.showColumnRuler)
+                    Toggle("Show Line Numbers", isOn: $store.settings.showLineNumbers)
+                    Toggle("Show Column Ruler", isOn: $store.settings.showColumnRuler)
                     Toggle("Auto-Indent & Checklist Continue", isOn: $store.settings.autoIndent)
                     Toggle("Spell Check", isOn: $store.settings.spellCheck)
                 }
@@ -369,7 +497,7 @@ struct MacSettingsView: View {
                 Label("iCloud Drive", systemImage: "icloud")
             }
         }
-        .frame(width: 500, height: 390)
+        .frame(width: 500, height: 400)
         .onChange(of: store.settings) { _, _ in
             store.saveSettings()
         }

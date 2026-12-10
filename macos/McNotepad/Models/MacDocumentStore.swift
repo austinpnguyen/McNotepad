@@ -18,11 +18,42 @@ enum MacThemeOption: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// Curated Apple Design Award-inspired accent personalities (defaults to Warm Amber like Apple Notes).
+enum MacAccentPalette: String, Codable, CaseIterable, Identifiable {
+    case warmAmber = "Warm Amber"
+    case cobalt = "Cobalt Ink"
+    case crimson = "Editorial Crimson"
+    case graphite = "Monochrome Ink"
+    case system = "macOS Accent"
+
+    var id: String { rawValue }
+
+    var swiftUIColor: Color {
+        switch self {
+        case .warmAmber: return Color(red: 0.85, green: 0.47, blue: 0.02) // #D97706
+        case .cobalt: return Color(red: 0.15, green: 0.39, blue: 0.92)    // #2563EB
+        case .crimson: return Color(red: 0.76, green: 0.25, blue: 0.05)   // #C2410C
+        case .graphite: return Color(red: 0.35, green: 0.36, blue: 0.40)
+        case .system: return Color.accentColor
+        }
+    }
+
+    var nsColor: NSColor {
+        switch self {
+        case .warmAmber: return NSColor(calibratedRed: 0.85, green: 0.47, blue: 0.02, alpha: 1.0)
+        case .cobalt: return NSColor(calibratedRed: 0.15, green: 0.39, blue: 0.92, alpha: 1.0)
+        case .crimson: return NSColor(calibratedRed: 0.76, green: 0.25, blue: 0.05, alpha: 1.0)
+        case .graphite: return NSColor.secondaryLabelColor
+        case .system: return NSColor.controlAccentColor
+        }
+    }
+}
+
 enum MacFontChoice: String, Codable, CaseIterable, Identifiable {
     case sfPro = "SF Pro"
+    case newYork = "New York"
     case sfMono = "SF Mono"
     case menlo = "Menlo"
-    case newYork = "New York"
     case helveticaNeue = "Helvetica Neue"
 
     var id: String { rawValue }
@@ -48,6 +79,7 @@ enum MacFontChoice: String, Codable, CaseIterable, Identifiable {
 
 struct MacAppSettings: Codable, Equatable {
     var theme: MacThemeOption = .system
+    var accentPalette: MacAccentPalette = .warmAmber
     var font: MacFontChoice = .sfPro
     var fontSize: Double = 15
     var zoomPercent: Int = 100
@@ -61,6 +93,27 @@ struct MacAppSettings: Codable, Equatable {
     var spellCheck: Bool = false
     var icloudSyncEnabled: Bool = true
     var recentFiles: [String] = []
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        theme = try c.decodeIfPresent(MacThemeOption.self, forKey: .theme) ?? .system
+        accentPalette = try c.decodeIfPresent(MacAccentPalette.self, forKey: .accentPalette) ?? .warmAmber
+        font = try c.decodeIfPresent(MacFontChoice.self, forKey: .font) ?? .sfPro
+        fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? 15
+        zoomPercent = try c.decodeIfPresent(Int.self, forKey: .zoomPercent) ?? 100
+        wordWrap = try c.decodeIfPresent(Bool.self, forKey: .wordWrap) ?? true
+        showStatusBar = try c.decodeIfPresent(Bool.self, forKey: .showStatusBar) ?? true
+        showFormattingBar = try c.decodeIfPresent(Bool.self, forKey: .showFormattingBar) ?? true
+        showLineNumbers = try c.decodeIfPresent(Bool.self, forKey: .showLineNumbers) ?? true
+        showColumnRuler = try c.decodeIfPresent(Bool.self, forKey: .showColumnRuler) ?? false
+        restoreSession = try c.decodeIfPresent(Bool.self, forKey: .restoreSession) ?? true
+        autoIndent = try c.decodeIfPresent(Bool.self, forKey: .autoIndent) ?? true
+        spellCheck = try c.decodeIfPresent(Bool.self, forKey: .spellCheck) ?? false
+        icloudSyncEnabled = try c.decodeIfPresent(Bool.self, forKey: .icloudSyncEnabled) ?? true
+        recentFiles = try c.decodeIfPresent([String].self, forKey: .recentFiles) ?? []
+    }
 
     var effectiveFontSize: CGFloat {
         CGFloat(min(max(fontSize * Double(zoomPercent) / 100.0, 9), 72))
@@ -80,19 +133,78 @@ struct MacNoteTab: Identifiable, Codable, Equatable {
     var lineEnding: MacLineEnding = .lf
     var isDirty: Bool = false
     var isICloudNote: Bool = false
+    var updatedAt: Date = Date()
+
+    init(
+        id: UUID = UUID(),
+        filePath: String? = nil,
+        untitledNumber: Int = 1,
+        content: String = "",
+        encoding: MacTextEncoding = .utf8,
+        lineEnding: MacLineEnding = .lf,
+        isDirty: Bool = false,
+        isICloudNote: Bool = false,
+        updatedAt: Date = Date()
+    ) {
+        self.id = id
+        self.filePath = filePath
+        self.untitledNumber = untitledNumber
+        self.content = content
+        self.encoding = encoding
+        self.lineEnding = lineEnding
+        self.isDirty = isDirty
+        self.isICloudNote = isICloudNote
+        self.updatedAt = updatedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        filePath = try c.decodeIfPresent(String.self, forKey: .filePath)
+        untitledNumber = try c.decodeIfPresent(Int.self, forKey: .untitledNumber) ?? 1
+        content = try c.decodeIfPresent(String.self, forKey: .content) ?? ""
+        encoding = try c.decodeIfPresent(MacTextEncoding.self, forKey: .encoding) ?? .utf8
+        lineEnding = try c.decodeIfPresent(MacLineEnding.self, forKey: .lineEnding) ?? .lf
+        isDirty = try c.decodeIfPresent(Bool.self, forKey: .isDirty) ?? false
+        isICloudNote = try c.decodeIfPresent(Bool.self, forKey: .isICloudNote) ?? false
+        updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
+    }
 
     var displayTitle: String {
         if let path = filePath {
-            return URL(fileURLWithPath: path).lastPathComponent
+            let name = URL(fileURLWithPath: path).lastPathComponent
+            if name.hasSuffix(".txt") || name.hasSuffix(".md") {
+                return (name as NSString).deletingPathExtension
+            }
+            return name
         }
         for line in content.split(separator: "\n", omittingEmptySubsequences: false) {
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
-                let cleaned = trimmed.replacingOccurrences(of: "^#+\\s*", with: "", options: .regularExpression)
-                return String((cleaned.isEmpty ? trimmed : cleaned).prefix(28))
+                let cleaned = trimmed
+                    .replacingOccurrences(of: "^#+\\s*", with: "", options: .regularExpression)
+                    .replacingOccurrences(of: "^-\\s*\\[[ xX]\\]\\s*", with: "", options: .regularExpression)
+                return String((cleaned.isEmpty ? trimmed : cleaned).prefix(38))
             }
         }
-        return untitledNumber <= 1 ? "Untitled" : "Untitled \(untitledNumber)"
+        return untitledNumber <= 1 ? "Untitled Note" : "Untitled \(untitledNumber)"
+    }
+
+    /// Clean 1-line secondary preview for the Apple Notes-style floating sidebar.
+    var previewSnippet: String {
+        let lines = content
+            .components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !lines.isEmpty else { return "Empty note" }
+        let startIdx = (filePath == nil && lines.count > 1) ? 1 : 0
+        let raw = lines[startIdx]
+            .replacingOccurrences(of: "^#+\\s*", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "^-\\s*\\[[ xX]\\]\\s*", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "^-\\s+", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "**", with: "")
+            .replacingOccurrences(of: "`", with: "")
+        return raw.isEmpty ? "No additional text" : raw
     }
 
     var charCountExcludingNewlines: Int {
@@ -161,6 +273,9 @@ final class MacDocumentStore: ObservableObject {
     @Published var showGoToLineSheet: Bool = false
     @Published var showInsertLinkSheet: Bool = false
     @Published var showTagPopover: Bool = false
+    @Published var showFormatPopover: Bool = false
+    @Published var sidebarFilter: String = ""
+    @Published var sidebarVisibility: NavigationSplitViewVisibility = .all
 
     weak var textView: ProNotepadNSTextView?
 
@@ -185,6 +300,15 @@ final class MacDocumentStore: ObservableObject {
         }
         ensureAtLeastOneTab()
         startCloudSyncTimer()
+    }
+
+    var filteredTabs: [MacNoteTab] {
+        let q = sidebarFilter.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return tabs }
+        return tabs.filter {
+            $0.displayTitle.localizedCaseInsensitiveContains(q)
+                || $0.content.localizedCaseInsensitiveContains(q)
+        }
     }
 
     var activeTabIndex: Int? {
@@ -212,6 +336,12 @@ final class MacDocumentStore: ObservableObject {
         tabs.filter(\.isICloudNote).count
     }
 
+    func toggleSidebar() {
+        withAnimation(.snappy(duration: 0.22)) {
+            sidebarVisibility = (sidebarVisibility == .detailOnly) ? .all : .detailOnly
+        }
+    }
+
     func showToast(_ message: String) {
         toastMessage = message
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
@@ -223,9 +353,26 @@ final class MacDocumentStore: ObservableObject {
 
     func newTab() {
         untitledCounter += 1
-        let tab = MacNoteTab(untitledNumber: untitledCounter)
-        tabs.append(tab)
+        let tab = MacNoteTab(untitledNumber: untitledCounter, updatedAt: Date())
+        tabs.insert(tab, at: 0)
         activeTabID = tab.id
+        scheduleSessionSave()
+    }
+
+    func duplicateTab(_ id: UUID) {
+        guard let orig = tabs.first(where: { $0.id == id }) else { return }
+        untitledCounter += 1
+        let copy = MacNoteTab(
+            untitledNumber: untitledCounter,
+            content: orig.content,
+            encoding: orig.encoding,
+            lineEnding: orig.lineEnding,
+            isDirty: true,
+            isICloudNote: false,
+            updatedAt: Date()
+        )
+        tabs.insert(copy, at: 0)
+        activeTabID = copy.id
         scheduleSessionSave()
     }
 
@@ -247,9 +394,10 @@ final class MacDocumentStore: ObservableObject {
             encoding: .utf8,
             lineEnding: .lf,
             isDirty: false,
-            isICloudNote: true
+            isICloudNote: true,
+            updatedAt: Date()
         )
-        tabs.append(tab)
+        tabs.insert(tab, at: 0)
         activeTabID = tab.id
         scheduleSessionSave()
         showToast("Created iCloud Drive note")
@@ -285,19 +433,21 @@ final class MacDocumentStore: ObservableObject {
             dirty = true
         }
         let inICloud = icloudFolderURL.map { url.deletingLastPathComponent().path == $0.path } ?? false
+        let mtime = fileModificationDate(url) ?? Date()
         let tab = MacNoteTab(
             filePath: url.path,
             content: text,
             encoding: decoded.encoding,
             lineEnding: decoded.lineEnding,
             isDirty: dirty,
-            isICloudNote: inICloud
+            isICloudNote: inICloud,
+            updatedAt: mtime
         )
 
         if tabs.count == 1 && tabs[0].filePath == nil && tabs[0].content.isEmpty && !tabs[0].isDirty {
             tabs[0] = tab
         } else {
-            tabs.append(tab)
+            tabs.insert(tab, at: 0)
         }
         activeTabID = tab.id
         addRecentFile(url.path)
@@ -352,6 +502,7 @@ final class MacDocumentStore: ObservableObject {
             try data.write(to: url, options: .atomic)
             tabs[idx].filePath = url.path
             tabs[idx].isDirty = false
+            tabs[idx].updatedAt = Date()
             tabs[idx].isICloudNote = icloudFolderURL.map { url.deletingLastPathComponent().path == $0.path } ?? false
             if tabs[idx].isICloudNote, let mtime = fileModificationDate(url) {
                 cloudMtimes[url.path] = mtime
@@ -394,7 +545,7 @@ final class MacDocumentStore: ObservableObject {
 
     func reopenClosedTab() {
         guard let last = closedTabs.popLast() else { return }
-        tabs.append(last)
+        tabs.insert(last, at: 0)
         activeTabID = last.id
         scheduleSessionSave()
     }
@@ -404,6 +555,7 @@ final class MacDocumentStore: ObservableObject {
         if tabs[idx].content != newText {
             tabs[idx].content = newText
             tabs[idx].isDirty = true
+            tabs[idx].updatedAt = Date()
             if showFindBar {
                 recomputeFindMatches()
             }
@@ -453,6 +605,7 @@ final class MacDocumentStore: ObservableObject {
         } else if let idx = activeTabIndex {
             tabs[idx].content += snippet
             tabs[idx].isDirty = true
+            tabs[idx].updatedAt = Date()
             externalRevision += 1
             scheduleSessionSave()
         }
@@ -596,7 +749,7 @@ final class MacDocumentStore: ObservableObject {
         let text = (tv.string as NSString).substring(with: sel).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty,
               let encoded = text.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let url = URL(string: "https://www.bing.com/search?q=\(encoded)")
+              let url = URL(string: "https://www.google.com/search?q=\(encoded)")
         else { return }
         NSWorkspace.shared.open(url)
     }
@@ -605,6 +758,11 @@ final class MacDocumentStore: ObservableObject {
         guard let dir = icloudFolderURL else { return }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         NSWorkspace.shared.open(dir)
+    }
+
+    func revealTabInFinder(_ tab: MacNoteTab) {
+        guard let path = tab.filePath else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
     }
 
     func syncICloudNow() {
@@ -658,6 +816,7 @@ final class MacDocumentStore: ObservableObject {
                     tabs[idx].content = decoded.text
                     tabs[idx].encoding = decoded.encoding
                     tabs[idx].lineEnding = decoded.lineEnding
+                    tabs[idx].updatedAt = mtime
                     if tabs[idx].id == activeTabID {
                         externalRevision += 1
                     }
@@ -670,7 +829,8 @@ final class MacDocumentStore: ObservableObject {
                     encoding: decoded.encoding,
                     lineEnding: decoded.lineEnding,
                     isDirty: false,
-                    isICloudNote: true
+                    isICloudNote: true,
+                    updatedAt: mtime
                 )
                 if tabs.count == 1 && tabs[0].filePath == nil && tabs[0].content.isEmpty && !tabs[0].isDirty {
                     tabs[0] = tab
@@ -702,12 +862,12 @@ final class MacDocumentStore: ObservableObject {
                 untitledNumber: 1,
                 content: """
                 # Welcome to McNotepad
-                A fast, native macOS & iPhone notepad with live WYSIWYG editing and iCloud Drive sync.
+                A fast, native macOS & iPhone notepad designed with editorial clarity and instant iCloud Drive sync.
 
-                - [ ] Click this checkbox right inside the note to check it off
-                - [ ] Try **Bold (⌘B)**, *Italic (⌘I)*, or type `# ` to create a heading
-                - [ ] Press ⌘T for a new tab or ⌘F to Find & Replace
-                - [ ] Click `Ln, Col` in the bottom bar to jump to any line
+                - [ ] Click any circle right inside your note to check it off
+                - [ ] Press ⌘B for **Bold**, ⌘I for *Italic*, or click `Aa` in the toolbar
+                - [ ] Switch cleanly between Preview and `Markdown` source anytime
+                - [ ] Press ⌘\\ to collapse the floating sidebar into pure focus mode
                 """
             )
             tabs.append(welcome)
@@ -801,6 +961,11 @@ final class MacDocumentStore: ObservableObject {
         return dir
     }
 
-    private static var settingsFileURL: URL { appSupportDir.appendingPathComponent("settings.json") }
-    private static var sessionFileURL: URL { appSupportDir.appendingPathComponent("session.json") }
+    private static var settingsFileURL: URL {
+        appSupportDir.appendingPathComponent("settings.json")
+    }
+
+    private static var sessionFileURL: URL {
+        appSupportDir.appendingPathComponent("session.json")
+    }
 }

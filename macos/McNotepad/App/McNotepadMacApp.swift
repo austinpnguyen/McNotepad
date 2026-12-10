@@ -141,6 +141,9 @@ struct McNotepadMacApp: App {
             }
 
             CommandGroup(after: .toolbar) {
+                Button("Toggle Sidebar") { store.toggleSidebar() }
+                    .keyboardShortcut("\\", modifiers: .command)
+                Divider()
                 Button("Zoom In") { store.settings.zoomIn(); store.saveSettings() }
                     .keyboardShortcut("=", modifiers: .command)
                 Button("Zoom Out") { store.settings.zoomOut(); store.saveSettings() }

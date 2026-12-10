@@ -3,7 +3,8 @@ import UIKit
 
 final class NotepadEditorController: ObservableObject {
     weak var textView: UITextView?
-    var baseFont: UIFont = UIFont.systemFont(ofSize: 16)
+    var baseFont: UIFont = UIFont.systemFont(ofSize: 17)
+    var accentColor: UIColor = UIColor(red: 0.85, green: 0.47, blue: 0.02, alpha: 1.0)
     var onRichMutation: (() -> Void)?
 
     @Published var selectedRange: NSRange = NSRange(location: 0, length: 0)
@@ -37,13 +38,14 @@ final class NotepadEditorController: ObservableObject {
 
     func insertMarkdownTemplate(_ markdown: String) {
         guard let tv = textView else { return }
-        let rich = iOSWysiwygCodec.attributedString(fromMarkdown: markdown, baseFont: baseFont)
+        let rich = iOSWysiwygCodec.attributedString(fromMarkdown: markdown, baseFont: baseFont, accent: accentColor)
         let sel = tv.selectedRange
         tv.textStorage.beginEditing()
         tv.textStorage.replaceCharacters(in: sel, with: rich)
         tv.textStorage.endEditing()
         tv.selectedRange = NSRange(location: sel.location + rich.length, length: 0)
         tv.typingAttributes = iOSWysiwygCodec.bodyAttributes(baseFont: baseFont)
+        tv.setNeedsDisplay()
         onRichMutation?()
         refreshUndoState()
     }
@@ -88,7 +90,7 @@ final class NotepadEditorController: ObservableObject {
         let nextLevel = (currentLevel + 1) % 4
         let attrs = nextLevel == 0
             ? iOSWysiwygCodec.bodyAttributes(baseFont: baseFont)
-            : iOSWysiwygCodec.headingAttributes(level: nextLevel, baseFont: baseFont)
+            : iOSWysiwygCodec.headingAttributes(level: nextLevel, baseFont: baseFont, accent: accentColor)
 
         if lineRange.length > 0 {
             tv.textStorage.beginEditing()
@@ -96,6 +98,7 @@ final class NotepadEditorController: ObservableObject {
             tv.textStorage.endEditing()
         }
         tv.typingAttributes = attrs
+        tv.setNeedsDisplay()
         onRichMutation?()
     }
 
@@ -112,30 +115,28 @@ final class NotepadEditorController: ObservableObject {
         if lineStr.hasPrefix("☐  ") {
             let iconRange = NSRange(location: lineRange.location, length: 3)
             let bodyRange = NSRange(location: lineRange.location + 3, length: max(0, contentLen - 3))
-            tv.textStorage.replaceCharacters(in: iconRange, with: "☑  ")
+            tv.textStorage.replaceCharacters(in: iconRange, with: NSAttributedString(string: "☑  ", attributes: iOSWysiwygCodec.checkboxPrefixAttributes(baseFont: baseFont)))
             tv.textStorage.addAttributes([
                 .foregroundColor: UIColor.secondaryLabel,
                 .strikethroughStyle: NSUnderlineStyle.single.rawValue,
+                .strikethroughColor: UIColor.tertiaryLabel,
             ], range: bodyRange)
         } else if lineStr.hasPrefix("☑  ") {
             let iconRange = NSRange(location: lineRange.location, length: 3)
             let bodyRange = NSRange(location: lineRange.location + 3, length: max(0, contentLen - 3))
-            tv.textStorage.replaceCharacters(in: iconRange, with: "☐  ")
+            tv.textStorage.replaceCharacters(in: iconRange, with: NSAttributedString(string: "☐  ", attributes: iOSWysiwygCodec.checkboxPrefixAttributes(baseFont: baseFont)))
             tv.textStorage.addAttributes([
                 .foregroundColor: UIColor.label,
                 .strikethroughStyle: 0,
             ], range: bodyRange)
         } else {
-            let prefix = NSAttributedString(string: "☐  ", attributes: [
-                .font: iOSWysiwygCodec.font(base: baseFont, bold: true, scale: 1.08),
-                .foregroundColor: UIColor.tintColor,
-                .paragraphStyle: iOSWysiwygCodec.paragraphStyle(),
-            ])
+            let prefix = NSAttributedString(string: "☐  ", attributes: iOSWysiwygCodec.checkboxPrefixAttributes(baseFont: baseFont))
             tv.textStorage.insert(prefix, at: lineRange.location)
             tv.selectedRange = NSRange(location: sel.location + 3, length: sel.length)
         }
         tv.textStorage.endEditing()
         tv.typingAttributes = iOSWysiwygCodec.bodyAttributes(baseFont: baseFont)
+        tv.setNeedsDisplay()
         onRichMutation?()
     }
 
@@ -157,8 +158,10 @@ final class NotepadEditorController: ObservableObject {
     }
 }
 
-/// True single-pane Live WYSIWYG `UITextView` for iPhone with Notepad++-style left Line Numbers gutter
-/// and 1-tap Raw Markdown Source toggle!
+/// Editorial Live WYSIWYG `UITextView` for iPhone:
+/// - Draws whisper-subtle seamless Line Numbers gutter with active-line accent bar
+/// - Draws Apple Notes / Things 3-style Retina circular vector checkboxes over `☐`/`☑`
+/// - Scrolls content smoothly underneath floating Liquid Glass top/bottom controls!
 final class LineNumberUITextView: UITextView {
     var showLineNumbers: Bool = true {
         didSet {
@@ -168,32 +171,105 @@ final class LineNumberUITextView: UITextView {
             }
         }
     }
+    var isRawMarkdownMode: Bool = false
+    var accentColor: UIColor = UIColor(red: 0.85, green: 0.47, blue: 0.02, alpha: 1.0)
+    var editorBaseFont: UIFont = UIFont.systemFont(ofSize: 17)
+    var topClearance: CGFloat = 68 {
+        didSet {
+            if abs(oldValue - topClearance) > 0.5 { updateGutterInset() }
+        }
+    }
 
-    let gutterWidth: CGFloat = 36
+    let gutterWidth: CGFloat = 32
 
     func updateGutterInset() {
-        let leftInset: CGFloat = showLineNumbers ? (gutterWidth + 10) : 16
-        if textContainerInset.left != leftInset {
-            textContainerInset = UIEdgeInsets(top: 14, left: leftInset, bottom: 32, right: 14)
+        let leftInset: CGFloat = showLineNumbers ? (gutterWidth + 12) : 20
+        let target = UIEdgeInsets(top: topClearance, left: leftInset, bottom: 96, right: 20)
+        if textContainerInset != target {
+            textContainerInset = target
         }
     }
 
     override func draw(_ rect: CGRect) {
         super.draw(rect)
-        guard showLineNumbers else { return }
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        let ns = (text ?? "") as NSString
 
+        // 1. Draw Retina vector circular checkboxes in WYSIWYG mode
+        if !isRawMarkdownMode && ns.length > 0 {
+            drawVectorCheckboxes(in: ctx, ns: ns)
+        }
+
+        // 2. Draw whisper-subtle seamless Line Numbers gutter
+        guard showLineNumbers else { return }
+        drawLineNumberGutter(in: ctx, ns: ns)
+    }
+
+    private func drawVectorCheckboxes(in ctx: CGContext, ns: NSString) {
+        let visibleRect = CGRect(x: 0, y: max(0, contentOffset.y - 40), width: bounds.width, height: bounds.height + 80)
+        let glyphRange = layoutManager.glyphRange(forBoundingRect: visibleRect, in: textContainer)
+        let charRange = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
+
+        ctx.saveGState()
+        var pos = charRange.location
+        while pos <= NSMaxRange(charRange) && pos < ns.length {
+            let lineRange = ns.lineRange(for: NSRange(location: pos, length: 0))
+            let lineStr = ns.substring(with: lineRange)
+            let isUnchecked = lineStr.hasPrefix("☐  ")
+            let isChecked = lineStr.hasPrefix("☑  ")
+            if isUnchecked || isChecked {
+                let gRange = layoutManager.glyphRange(forCharacterRange: NSRange(location: lineRange.location, length: 1), actualCharacterRange: nil)
+                if gRange.location < layoutManager.numberOfGlyphs {
+                    let bRect = layoutManager.boundingRect(forGlyphRange: gRange, in: textContainer)
+                    let diameter = min(20.0, max(16.0, editorBaseFont.pointSize * 1.06))
+                    let cx = bRect.minX + textContainerInset.left + diameter * 0.5
+                    let cy = bRect.midY + textContainerInset.top
+                    let circleRect = CGRect(
+                        x: cx - diameter * 0.5,
+                        y: cy - diameter * 0.5,
+                        width: diameter,
+                        height: diameter
+                    )
+
+                    if isChecked {
+                        ctx.setFillColor(accentColor.cgColor)
+                        ctx.fillEllipse(in: circleRect)
+
+                        ctx.setStrokeColor(UIColor.white.cgColor)
+                        ctx.setLineWidth(2.0)
+                        ctx.setLineCap(.round)
+                        ctx.setLineJoin(.round)
+                        ctx.beginPath()
+                        ctx.move(to: CGPoint(x: circleRect.minX + diameter * 0.27, y: circleRect.midY + diameter * 0.02))
+                        ctx.addLine(to: CGPoint(x: circleRect.minX + diameter * 0.44, y: circleRect.midY + diameter * 0.20))
+                        ctx.addLine(to: CGPoint(x: circleRect.minX + diameter * 0.74, y: circleRect.midY - diameter * 0.18))
+                        ctx.strokePath()
+                    } else {
+                        ctx.setStrokeColor(UIColor.tertiaryLabel.withAlphaComponent(0.85).cgColor)
+                        ctx.setLineWidth(1.65)
+                        ctx.strokeEllipse(in: circleRect.insetBy(dx: 0.85, dy: 0.85))
+                    }
+                }
+            }
+            let nextPos = NSMaxRange(lineRange)
+            if nextPos <= pos { break }
+            pos = nextPos
+        }
+        ctx.restoreGState()
+    }
+
+    private func drawLineNumberGutter(in ctx: CGContext, ns: NSString) {
         let visibleTop = contentOffset.y
         let visibleHeight = max(bounds.height, contentSize.height)
         let gutterRect = CGRect(x: 0, y: min(0, visibleTop), width: gutterWidth, height: visibleHeight + abs(visibleTop) + 200)
 
-        ctx.setFillColor(UIColor.secondarySystemBackground.withAlphaComponent(0.65).cgColor)
+        // Seamless paper background + ultra-hairline separator
+        ctx.setFillColor(UIColor.systemBackground.cgColor)
         ctx.fill(gutterRect)
 
-        ctx.setFillColor(UIColor.separator.withAlphaComponent(0.45).cgColor)
+        ctx.setFillColor(UIColor.separator.withAlphaComponent(0.16).cgColor)
         ctx.fill(CGRect(x: gutterWidth - 0.5, y: gutterRect.minY, width: 0.5, height: gutterRect.height))
 
-        let ns = (text ?? "") as NSString
         let caretLoc = min(selectedRange.location, ns.length)
         var activeLine = 1
         var c = 0
@@ -204,17 +280,18 @@ final class LineNumberUITextView: UITextView {
 
         let normalAttrs: [NSAttributedString.Key: Any] = [
             .font: UIFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular),
-            .foregroundColor: UIColor.tertiaryLabel,
+            .foregroundColor: UIColor.tertiaryLabel.withAlphaComponent(0.75),
         ]
         let activeAttrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .bold),
-            .foregroundColor: UIColor.tintColor,
+            .font: UIFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold),
+            .foregroundColor: accentColor,
         ]
 
         if ns.length == 0 {
+            drawActiveBar(in: ctx, y: textContainerInset.top, height: 22)
             let label = "1" as NSString
             let sz = label.size(withAttributes: activeAttrs)
-            label.draw(at: CGPoint(x: gutterWidth - sz.width - 7, y: textContainerInset.top + 2), withAttributes: activeAttrs)
+            label.draw(at: CGPoint(x: gutterWidth - sz.width - 7, y: textContainerInset.top + (22 - sz.height) * 0.5), withAttributes: activeAttrs)
             return
         }
 
@@ -238,8 +315,7 @@ final class LineNumberUITextView: UITextView {
                 let y = lineRect.minY + textContainerInset.top
                 let isCurrent = (lineNumber == activeLine)
                 if isCurrent {
-                    ctx.setFillColor(UIColor.tintColor.withAlphaComponent(0.10).cgColor)
-                    ctx.fill(CGRect(x: 0, y: y, width: gutterWidth - 0.5, height: lineRect.height))
+                    drawActiveBar(in: ctx, y: y, height: lineRect.height)
                 }
                 let attrs = isCurrent ? activeAttrs : normalAttrs
                 let label = "\(lineNumber)" as NSString
@@ -257,12 +333,24 @@ final class LineNumberUITextView: UITextView {
             if extra.height > 0 {
                 let y = extra.minY + textContainerInset.top
                 let isCurrent = (lineNumber == activeLine)
+                if isCurrent {
+                    drawActiveBar(in: ctx, y: y, height: extra.height)
+                }
                 let attrs = isCurrent ? activeAttrs : normalAttrs
                 let label = "\(lineNumber)" as NSString
                 let sz = label.size(withAttributes: attrs)
                 label.draw(at: CGPoint(x: gutterWidth - sz.width - 7, y: y + (extra.height - sz.height) * 0.5), withAttributes: attrs)
             }
         }
+    }
+
+    private func drawActiveBar(in ctx: CGContext, y: CGFloat, height: CGFloat) {
+        let barH = max(10, height - 6)
+        let barRect = CGRect(x: 2.5, y: y + (height - barH) * 0.5, width: 2.5, height: barH)
+        let path = UIBezierPath(roundedRect: barRect, cornerRadius: 1.25)
+        ctx.setFillColor(accentColor.withAlphaComponent(0.9).cgColor)
+        ctx.addPath(path.cgPath)
+        ctx.fillPath()
     }
 }
 
@@ -272,6 +360,8 @@ struct NotepadTextView: UIViewRepresentable {
     let isRawMarkdownMode: Bool
     let showLineNumbers: Bool
     let font: UIFont
+    let accentColor: UIColor
+    let topClearance: CGFloat
     let wordWrap: Bool
     let autoIndent: Bool
     let spellCheck: Bool
@@ -292,34 +382,40 @@ struct NotepadTextView: UIViewRepresentable {
         tv.delegate = context.coordinator
         tv.backgroundColor = .systemBackground
         tv.textColor = .label
+        tv.tintColor = accentColor
         tv.allowsEditingTextAttributes = true
         tv.alwaysBounceVertical = true
         tv.keyboardDismissMode = .interactive
         tv.showLineNumbers = showLineNumbers
+        tv.isRawMarkdownMode = isRawMarkdownMode
+        tv.accentColor = accentColor
+        tv.editorBaseFont = font
+        tv.topClearance = topClearance
         tv.updateGutterInset()
         tv.smartQuotesType = .no
         tv.smartDashesType = .no
         tv.smartInsertDeleteType = .no
         tv.autocapitalizationType = .sentences
-        applyContent(to: tv, markdown: text, font: font, rawMode: isRawMarkdownMode)
+        applyContent(to: tv, markdown: text, font: font, accent: accentColor, rawMode: isRawMarkdownMode)
 
         if showKeyboardToolbar {
             tv.inputAccessoryView = context.coordinator.accessoryToolbar
         }
 
-        // Tap directly on `☐` or `☑` anywhere in the note to toggle checked/unchecked live!
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleCheckboxTap(_:)))
         tap.cancelsTouchesInView = false
         tv.addGestureRecognizer(tap)
 
         controller.textView = tv
         controller.baseFont = font
+        controller.accentColor = accentColor
         controller.onRichMutation = { [weak coord = context.coordinator, weak tv] in
             guard let tv else { return }
             coord?.syncMarkdownFrom(tv)
         }
         context.coordinator.lastTabID = tabID
         context.coordinator.lastFont = font
+        context.coordinator.lastAccent = accentColor
         context.coordinator.lastRawMode = isRawMarkdownMode
         context.coordinator.lastSyncedMarkdown = text
         return tv
@@ -329,18 +425,25 @@ struct NotepadTextView: UIViewRepresentable {
         context.coordinator.parent = self
         controller.textView = tv
         controller.baseFont = font
+        controller.accentColor = accentColor
+        tv.tintColor = accentColor
+        tv.accentColor = accentColor
+        tv.editorBaseFont = font
+        tv.isRawMarkdownMode = isRawMarkdownMode
         tv.showLineNumbers = showLineNumbers
+        tv.topClearance = topClearance
         tv.updateGutterInset()
 
         let switchedTab = context.coordinator.lastTabID != tabID
         let fontChanged = context.coordinator.lastFont != font
+        let accentChanged = context.coordinator.lastAccent != accentColor
         let modeChanged = context.coordinator.lastRawMode != isRawMarkdownMode
         let externalTextChanged = text != context.coordinator.lastSyncedMarkdown
 
-        if (switchedTab || fontChanged || modeChanged || externalTextChanged) && tv.markedTextRange == nil {
+        if (switchedTab || fontChanged || accentChanged || modeChanged || externalTextChanged) && tv.markedTextRange == nil {
             let savedSel = tv.selectedRange
             context.coordinator.isProgrammaticUpdate = true
-            applyContent(to: tv, markdown: text, font: font, rawMode: isRawMarkdownMode)
+            applyContent(to: tv, markdown: text, font: font, accent: accentColor, rawMode: isRawMarkdownMode)
             let newLen = (tv.text as NSString?)?.length ?? 0
             tv.selectedRange = NSRange(location: min(savedSel.location, newLen), length: 0)
             if switchedTab {
@@ -348,6 +451,7 @@ struct NotepadTextView: UIViewRepresentable {
             }
             context.coordinator.lastTabID = tabID
             context.coordinator.lastFont = font
+            context.coordinator.lastAccent = accentColor
             context.coordinator.lastRawMode = isRawMarkdownMode
             context.coordinator.lastSyncedMarkdown = text
             context.coordinator.isProgrammaticUpdate = false
@@ -367,6 +471,7 @@ struct NotepadTextView: UIViewRepresentable {
             tv.textContainer.size = CGSize(width: CGFloat(100_000), height: CGFloat.greatestFiniteMagnitude)
         }
 
+        context.coordinator.accessoryToolbar.tintColor = accentColor
         let desiredAccessory = showKeyboardToolbar ? context.coordinator.accessoryToolbar : nil
         if tv.inputAccessoryView !== desiredAccessory {
             tv.inputAccessoryView = desiredAccessory
@@ -380,26 +485,27 @@ struct NotepadTextView: UIViewRepresentable {
                 activeIndex: activeMatchIndex
             )
         }
+        tv.setNeedsDisplay()
 
         DispatchQueue.main.async {
             controller.refreshUndoState()
         }
     }
 
-    private func applyContent(to tv: UITextView, markdown: String, font: UIFont, rawMode: Bool) {
+    private func applyContent(to tv: UITextView, markdown: String, font: UIFont, accent: UIColor, rawMode: Bool) {
         if rawMode {
             tv.allowsEditingTextAttributes = false
-            let mono = UIFont.monospacedSystemFont(ofSize: max(12, font.pointSize - 1), weight: .regular)
+            let mono = UIFont.monospacedSystemFont(ofSize: max(12, font.pointSize - 1.5), weight: .regular)
             let rawAttrs: [NSAttributedString.Key: Any] = [
                 .font: mono,
                 .foregroundColor: UIColor.label,
-                .paragraphStyle: iOSWysiwygCodec.paragraphStyle(),
+                .paragraphStyle: iOSWysiwygCodec.paragraphStyle(spacingAfter: 2),
             ]
             tv.attributedText = NSAttributedString(string: markdown, attributes: rawAttrs)
             tv.typingAttributes = rawAttrs
         } else {
             tv.allowsEditingTextAttributes = true
-            tv.attributedText = iOSWysiwygCodec.attributedString(fromMarkdown: markdown, baseFont: font)
+            tv.attributedText = iOSWysiwygCodec.attributedString(fromMarkdown: markdown, baseFont: font, accent: accent)
             tv.typingAttributes = iOSWysiwygCodec.bodyAttributes(baseFont: font)
         }
     }
@@ -407,7 +513,8 @@ struct NotepadTextView: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: NotepadTextView
         var lastTabID: UUID?
-        var lastFont: UIFont = UIFont.systemFont(ofSize: 16)
+        var lastFont: UIFont = UIFont.systemFont(ofSize: 17)
+        var lastAccent: UIColor = UIColor(red: 0.85, green: 0.47, blue: 0.02, alpha: 1.0)
         var lastRawMode: Bool = false
         var lastSyncedMarkdown: String = ""
         var isProgrammaticUpdate = false
@@ -461,7 +568,7 @@ struct NotepadTextView: UIViewRepresentable {
         }
 
         @objc func handleCheckboxTap(_ recognizer: UITapGestureRecognizer) {
-            guard let tv = recognizer.view as? UITextView else { return }
+            guard !parent.isRawMarkdownMode, let tv = recognizer.view as? UITextView else { return }
             var location = recognizer.location(in: tv)
             location.x -= tv.textContainerInset.left
             location.y -= tv.textContainerInset.top
@@ -496,24 +603,15 @@ struct NotepadTextView: UIViewRepresentable {
             switch typed {
             case "# ":
                 tv.textStorage.replaceCharacters(in: trig, with: "")
-                let attrs = iOSWysiwygCodec.headingAttributes(level: 1, baseFont: parent.font)
-                tv.typingAttributes = attrs
+                tv.typingAttributes = iOSWysiwygCodec.headingAttributes(level: 1, baseFont: parent.font, accent: parent.accentColor)
             case "## ":
                 tv.textStorage.replaceCharacters(in: trig, with: "")
-                tv.typingAttributes = iOSWysiwygCodec.headingAttributes(level: 2, baseFont: parent.font)
+                tv.typingAttributes = iOSWysiwygCodec.headingAttributes(level: 2, baseFont: parent.font, accent: parent.accentColor)
             case "- ":
-                tv.textStorage.replaceCharacters(in: trig, with: NSAttributedString(string: "•  ", attributes: [
-                    .font: iOSWysiwygCodec.font(base: parent.font, bold: true),
-                    .foregroundColor: UIColor.tintColor,
-                    .paragraphStyle: iOSWysiwygCodec.paragraphStyle(),
-                ]))
+                tv.textStorage.replaceCharacters(in: trig, with: NSAttributedString(string: "•  ", attributes: iOSWysiwygCodec.bulletPrefixAttributes(baseFont: parent.font, accent: parent.accentColor)))
                 tv.typingAttributes = iOSWysiwygCodec.bodyAttributes(baseFont: parent.font)
             case "[] ":
-                tv.textStorage.replaceCharacters(in: trig, with: NSAttributedString(string: "☐  ", attributes: [
-                    .font: iOSWysiwygCodec.font(base: parent.font, bold: true, scale: 1.08),
-                    .foregroundColor: UIColor.tintColor,
-                    .paragraphStyle: iOSWysiwygCodec.paragraphStyle(),
-                ]))
+                tv.textStorage.replaceCharacters(in: trig, with: NSAttributedString(string: "☐  ", attributes: iOSWysiwygCodec.checkboxPrefixAttributes(baseFont: parent.font)))
                 tv.typingAttributes = iOSWysiwygCodec.bodyAttributes(baseFont: parent.font)
             default:
                 break
@@ -521,12 +619,11 @@ struct NotepadTextView: UIViewRepresentable {
         }
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
-            if text == "\n" {
+            if text == "\n" && !parent.isRawMarkdownMode {
                 let ns = (textView.text ?? "") as NSString
                 let lineRange = ns.lineRange(for: NSRange(location: min(range.location, ns.length), length: 0))
                 let line = ns.substring(with: lineRange).trimmingCharacters(in: .newlines)
 
-                // Exit heading back to Body font on Return
                 if (textView.typingAttributes[iOSWysiwygCodec.headingLevelKey] as? Int) != nil {
                     let bodyAttrs = iOSWysiwygCodec.bodyAttributes(baseFont: parent.font)
                     textView.textStorage.replaceCharacters(in: range, with: NSAttributedString(string: "\n", attributes: bodyAttrs))
@@ -536,17 +633,13 @@ struct NotepadTextView: UIViewRepresentable {
                     return false
                 }
 
-                // Continue checklist automatically on Return
                 if (line.hasPrefix("☐  ") || line.hasPrefix("☑  ")) && line.count > 3 {
                     let nextLine = NSMutableAttributedString(string: "\n", attributes: iOSWysiwygCodec.bodyAttributes(baseFont: parent.font))
-                    nextLine.append(NSAttributedString(string: "☐  ", attributes: [
-                        .font: iOSWysiwygCodec.font(base: parent.font, bold: true, scale: 1.08),
-                        .foregroundColor: UIColor.tintColor,
-                        .paragraphStyle: iOSWysiwygCodec.paragraphStyle(),
-                    ]))
+                    nextLine.append(NSAttributedString(string: "☐  ", attributes: iOSWysiwygCodec.checkboxPrefixAttributes(baseFont: parent.font)))
                     textView.textStorage.replaceCharacters(in: range, with: nextLine)
                     textView.selectedRange = NSRange(location: range.location + nextLine.length, length: 0)
                     textView.typingAttributes = iOSWysiwygCodec.bodyAttributes(baseFont: parent.font)
+                    textView.setNeedsDisplay()
                     syncMarkdownFrom(textView)
                     return false
                 }
@@ -570,8 +663,8 @@ struct NotepadTextView: UIViewRepresentable {
             let fullRange = NSRange(location: 0, length: storage.length)
             storage.beginEditing()
             storage.removeAttribute(.backgroundColor, range: fullRange)
-            let normalHighlight = UIColor.systemYellow.withAlphaComponent(0.35)
-            let activeHighlight = UIColor.systemOrange.withAlphaComponent(0.65)
+            let normalHighlight = UIColor.systemYellow.withAlphaComponent(0.32)
+            let activeHighlight = parent.accentColor.withAlphaComponent(0.45)
             for (idx, r) in matches.enumerated() {
                 if r.location >= 0 && r.location + r.length <= storage.length {
                     storage.addAttribute(
@@ -585,15 +678,16 @@ struct NotepadTextView: UIViewRepresentable {
         }
 
         func buildAccessoryToolbar() -> UIToolbar {
-            let bar = UIToolbar(frame: CGRect(x: 0, y: 0, width: UIScreen.main.bounds.width, height: 42))
+            let bar = UIToolbar(frame: CGRect(x: 0, y: 0, width: UIScreen.main.bounds.width, height: 44))
             bar.barStyle = .default
             bar.isTranslucent = true
+            bar.tintColor = parent.accentColor
 
-            let tagBtn = UIBarButtonItem(image: UIImage(systemName: "tag"), style: .plain, target: self, action: #selector(handleTagPopup))
+            let tagBtn = UIBarButtonItem(image: UIImage(systemName: "sparkles"), style: .plain, target: self, action: #selector(handleTagPopup))
             let boldBtn = UIBarButtonItem(image: UIImage(systemName: "bold"), style: .plain, target: self, action: #selector(handleBold))
             let italicBtn = UIBarButtonItem(image: UIImage(systemName: "italic"), style: .plain, target: self, action: #selector(handleItalic))
-            let headingBtn = UIBarButtonItem(title: "H", style: .plain, target: self, action: #selector(handleHeading))
-            let checkBtn = UIBarButtonItem(image: UIImage(systemName: "checklist"), style: .plain, target: self, action: #selector(handleChecklist))
+            let headingBtn = UIBarButtonItem(image: UIImage(systemName: "textformat.size"), style: .plain, target: self, action: #selector(handleHeading))
+            let checkBtn = UIBarButtonItem(image: UIImage(systemName: "checkmark.circle"), style: .plain, target: self, action: #selector(handleChecklist))
             let undoBtn = UIBarButtonItem(image: UIImage(systemName: "arrow.uturn.backward"), style: .plain, target: self, action: #selector(handleUndo))
             let redoBtn = UIBarButtonItem(image: UIImage(systemName: "arrow.uturn.forward"), style: .plain, target: self, action: #selector(handleRedo))
             let flex = UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil)

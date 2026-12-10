@@ -8,15 +8,16 @@ enum WysiwygParagraphStyle: Int {
     case h3 = 3
 }
 
-/// Converts cleanly between standard Markdown/plain text on disk and live WYSIWYG `NSAttributedString`
-/// inside macOS `NSTextView`. Plain text without formatting round-trips untouched.
+/// Editorial-grade Markdown ↔ Live WYSIWYG `NSAttributedString` codec for macOS `NSTextView`.
+/// Checkbox markers (`☐  ` / `☑  `) stay in the text storage for lossless serialization & selection
+/// while rendered invisibly so `ProNotepadNSTextView` draws crisp Retina circular vector checkboxes over them.
 enum MacWysiwygCodec {
     static let headingLevelKey = NSAttributedString.Key("McHeadingLevel")
     static let inlineCodeKey = NSAttributedString.Key("McInlineCode")
 
-    static func baseParagraphStyle(spacingBefore: CGFloat = 0, spacingAfter: CGFloat = 2) -> NSParagraphStyle {
+    static func baseParagraphStyle(spacingBefore: CGFloat = 0, spacingAfter: CGFloat = 4) -> NSParagraphStyle {
         let p = NSMutableParagraphStyle()
-        p.lineHeightMultiple = 1.46
+        p.lineHeightMultiple = 1.50
         p.paragraphSpacingBefore = spacingBefore
         p.paragraphSpacing = spacingAfter
         return p
@@ -46,24 +47,42 @@ enum MacWysiwygCodec {
         ]
     }
 
-    static func headingAttributes(level: Int, baseFont: NSFont) -> [NSAttributedString.Key: Any] {
-        let scale: CGFloat = level == 1 ? 1.62 : (level == 2 ? 1.32 : 1.15)
-        let color: NSColor = level == 3 ? .controlAccentColor : .labelColor
+    static func headingAttributes(level: Int, baseFont: NSFont, accent: NSColor = .controlAccentColor) -> [NSAttributedString.Key: Any] {
+        let scale: CGFloat = level == 1 ? 1.72 : (level == 2 ? 1.34 : 1.15)
+        let color: NSColor = level == 3 ? accent : .labelColor
+        let kern: CGFloat = level == 1 ? -0.45 : (level == 2 ? -0.2 : 0)
         return [
             .font: font(base: baseFont, bold: true, scale: scale),
             .foregroundColor: color,
-            .paragraphStyle: baseParagraphStyle(spacingBefore: level == 1 ? 6 : 8, spacingAfter: 4),
+            .kern: kern,
+            .paragraphStyle: baseParagraphStyle(spacingBefore: level == 1 ? 4 : 10, spacingAfter: level == 1 ? 8 : 5),
             headingLevelKey: level,
         ]
     }
 
+    static func checkboxPrefixAttributes(baseFont: NSFont) -> [NSAttributedString.Key: Any] {
+        [
+            .font: font(base: baseFont, bold: true, scale: 1.05),
+            .foregroundColor: NSColor.clear,
+            .paragraphStyle: baseParagraphStyle(),
+        ]
+    }
+
+    static func bulletPrefixAttributes(baseFont: NSFont, accent: NSColor) -> [NSAttributedString.Key: Any] {
+        [
+            .font: font(base: baseFont, bold: true),
+            .foregroundColor: accent,
+            .paragraphStyle: baseParagraphStyle(),
+        ]
+    }
+
     /// Parses Markdown/plain text into a live WYSIWYG `NSAttributedString`.
-    static func attributedString(fromMarkdown markdown: String, baseFont: NSFont) -> NSAttributedString {
+    static func attributedString(fromMarkdown markdown: String, baseFont: NSFont, accent: NSColor = .controlAccentColor) -> NSAttributedString {
         let result = NSMutableAttributedString()
         let lines = markdown.components(separatedBy: "\n")
 
         for (idx, line) in lines.enumerated() {
-            let lineAttr = parseLine(line, baseFont: baseFont)
+            let lineAttr = parseLine(line, baseFont: baseFont, accent: accent)
             result.append(lineAttr)
             if idx < lines.count - 1 {
                 result.append(NSAttributedString(string: "\n", attributes: bodyAttributes(baseFont: baseFont)))
@@ -72,72 +91,62 @@ enum MacWysiwygCodec {
         return result
     }
 
-    private static func parseLine(_ line: String, baseFont: NSFont) -> NSAttributedString {
+    private static func parseLine(_ line: String, baseFont: NSFont, accent: NSColor) -> NSAttributedString {
         if line.hasPrefix("# ") {
             let body = String(line.dropFirst(2))
-            let attrs = headingAttributes(level: 1, baseFont: baseFont)
-            return parseInline(body, baseAttrs: attrs, baseFont: font(base: baseFont, bold: true, scale: 1.62))
+            let attrs = headingAttributes(level: 1, baseFont: baseFont, accent: accent)
+            return parseInline(body, baseAttrs: attrs, baseFont: font(base: baseFont, bold: true, scale: 1.72), accent: accent)
         }
         if line.hasPrefix("## ") {
             let body = String(line.dropFirst(3))
-            let attrs = headingAttributes(level: 2, baseFont: baseFont)
-            return parseInline(body, baseAttrs: attrs, baseFont: font(base: baseFont, bold: true, scale: 1.32))
+            let attrs = headingAttributes(level: 2, baseFont: baseFont, accent: accent)
+            return parseInline(body, baseAttrs: attrs, baseFont: font(base: baseFont, bold: true, scale: 1.34), accent: accent)
         }
         if line.hasPrefix("### ") {
             let body = String(line.dropFirst(4))
-            let attrs = headingAttributes(level: 3, baseFont: baseFont)
-            return parseInline(body, baseAttrs: attrs, baseFont: font(base: baseFont, bold: true, scale: 1.15))
+            let attrs = headingAttributes(level: 3, baseFont: baseFont, accent: accent)
+            return parseInline(body, baseAttrs: attrs, baseFont: font(base: baseFont, bold: true, scale: 1.15), accent: accent)
         }
         if line.hasPrefix("- [ ] ") {
             let out = NSMutableAttributedString()
-            out.append(NSAttributedString(string: "☐  ", attributes: [
-                .font: font(base: baseFont, bold: true, scale: 1.05),
-                .foregroundColor: NSColor.controlAccentColor,
-                .paragraphStyle: baseParagraphStyle(),
-            ]))
-            out.append(parseInline(String(line.dropFirst(6)), baseAttrs: bodyAttributes(baseFont: baseFont), baseFont: baseFont))
+            out.append(NSAttributedString(string: "☐  ", attributes: checkboxPrefixAttributes(baseFont: baseFont)))
+            out.append(parseInline(String(line.dropFirst(6)), baseAttrs: bodyAttributes(baseFont: baseFont), baseFont: baseFont, accent: accent))
             return out
         }
         if line.hasPrefix("- [x] ") || line.hasPrefix("- [X] ") {
             let out = NSMutableAttributedString()
-            out.append(NSAttributedString(string: "☑  ", attributes: [
-                .font: font(base: baseFont, bold: true, scale: 1.05),
-                .foregroundColor: NSColor.controlAccentColor,
-                .paragraphStyle: baseParagraphStyle(),
-            ]))
+            out.append(NSAttributedString(string: "☑  ", attributes: checkboxPrefixAttributes(baseFont: baseFont)))
             var doneAttrs = bodyAttributes(baseFont: baseFont)
             doneAttrs[.foregroundColor] = NSColor.secondaryLabelColor
             doneAttrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
-            out.append(parseInline(String(line.dropFirst(6)), baseAttrs: doneAttrs, baseFont: baseFont))
+            doneAttrs[.strikethroughColor] = NSColor.tertiaryLabelColor
+            out.append(parseInline(String(line.dropFirst(6)), baseAttrs: doneAttrs, baseFont: baseFont, accent: accent))
             return out
         }
         if line.hasPrefix("- ") || line.hasPrefix("* ") {
             let out = NSMutableAttributedString()
-            out.append(NSAttributedString(string: "•  ", attributes: [
-                .font: font(base: baseFont, bold: true),
-                .foregroundColor: NSColor.controlAccentColor,
-                .paragraphStyle: baseParagraphStyle(),
-            ]))
-            out.append(parseInline(String(line.dropFirst(2)), baseAttrs: bodyAttributes(baseFont: baseFont), baseFont: baseFont))
+            out.append(NSAttributedString(string: "•  ", attributes: bulletPrefixAttributes(baseFont: baseFont, accent: accent)))
+            out.append(parseInline(String(line.dropFirst(2)), baseAttrs: bodyAttributes(baseFont: baseFont), baseFont: baseFont, accent: accent))
             return out
         }
         if line.hasPrefix("> ") {
             let p = NSMutableParagraphStyle()
-            p.lineHeightMultiple = 1.46
-            p.firstLineHeadIndent = 14
-            p.headIndent = 14
+            p.lineHeightMultiple = 1.50
+            p.firstLineHeadIndent = 16
+            p.headIndent = 16
+            p.paragraphSpacing = 4
             let quoteAttrs: [NSAttributedString.Key: Any] = [
                 .font: font(base: baseFont, italic: true),
                 .foregroundColor: NSColor.secondaryLabelColor,
                 .paragraphStyle: p,
             ]
-            return parseInline(String(line.dropFirst(2)), baseAttrs: quoteAttrs, baseFont: font(base: baseFont, italic: true))
+            return parseInline(String(line.dropFirst(2)), baseAttrs: quoteAttrs, baseFont: font(base: baseFont, italic: true), accent: accent)
         }
 
-        return parseInline(line, baseAttrs: bodyAttributes(baseFont: baseFont), baseFont: baseFont)
+        return parseInline(line, baseAttrs: bodyAttributes(baseFont: baseFont), baseFont: baseFont, accent: accent)
     }
 
-    private static func parseInline(_ text: String, baseAttrs: [NSAttributedString.Key: Any], baseFont: NSFont) -> NSAttributedString {
+    private static func parseInline(_ text: String, baseAttrs: [NSAttributedString.Key: Any], baseFont: NSFont, accent: NSColor) -> NSAttributedString {
         let out = NSMutableAttributedString()
         var idx = text.startIndex
 
@@ -150,7 +159,7 @@ enum MacWysiwygCodec {
                 let label = String(text[text.index(after: idx)..<mid.lowerBound])
                 let urlStr = String(text[mid.upperBound..<close])
                 var attrs = baseAttrs
-                attrs[.foregroundColor] = NSColor.linkColor
+                attrs[.foregroundColor] = accent
                 attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
                 if let url = URL(string: urlStr) {
                     attrs[.link] = url
@@ -195,9 +204,9 @@ enum MacWysiwygCodec {
             {
                 let inner = String(text[text.index(after: idx)..<close])
                 var attrs = baseAttrs
-                attrs[.font] = font(base: baseFont, scale: 0.93, monospace: true)
-                attrs[.foregroundColor] = NSColor.controlAccentColor
-                attrs[.backgroundColor] = NSColor.controlAccentColor.withAlphaComponent(0.09)
+                attrs[.font] = font(base: baseFont, scale: 0.91, monospace: true)
+                attrs[.foregroundColor] = accent
+                attrs[.backgroundColor] = accent.withAlphaComponent(0.085)
                 attrs[inlineCodeKey] = true
                 out.append(NSAttributedString(string: inner, attributes: attrs))
                 idx = text.index(after: close)
@@ -272,7 +281,6 @@ enum MacWysiwygCodec {
         var suppressStrike = false
         var isHeading = false
 
-        // Detect heading level (either explicit attribute or enlarged bold font)
         let firstAttrs = attr.attributes(at: range.location, effectiveRange: nil)
         if let lvl = firstAttrs[headingLevelKey] as? Int, (1...3).contains(lvl) {
             prefix = String(repeating: "#", count: lvl) + " "

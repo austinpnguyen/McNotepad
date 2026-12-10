@@ -1,19 +1,20 @@
 import AppKit
 import SwiftUI
 
-/// True single-pane Live WYSIWYG `NSTextView` for macOS:
-/// - Bold, Italic, Underline, Headings, Checklists, Bullets, Quotes, Inline Code & clickable Links render LIVE as you type!
-/// - Clicking directly on `☐` or `☑` toggles the checkbox in place with smooth strikethrough!
-/// - Typing `# `, `## `, `### `, `- `, or `[] ` auto-formats the line live!
-/// - Serializes cleanly to standard Markdown/plain text for saving & Mac ↔ iPhone iCloud Drive sync.
+/// Editorial-grade single-pane Live WYSIWYG `NSTextView` for macOS:
+/// - Draws Apple Notes / Things 3-style Retina vector circular checkboxes directly over `☐`/`☑`
+/// - Adaptive optimal reading measure on wide screens in WYSIWYG mode; full-width precision in Raw MD / Column Ruler
+/// - Whisper-subtle, seamless Line Numbers gutter with active-line accent bar
 struct MacTextView: NSViewRepresentable {
     let tabID: UUID
     let markdownText: String
     let externalRevision: Int
     let isRawMarkdownMode: Bool
     let font: NSFont
+    let accentColor: NSColor
     let wordWrap: Bool
     let showLineNumbers: Bool
+    let showColumnRuler: Bool
     let autoIndent: Bool
     let spellCheck: Bool
     let findMatches: [NSRange]
@@ -51,24 +52,26 @@ struct MacTextView: NSViewRepresentable {
         textView.drawsBackground = true
         textView.backgroundColor = .textBackgroundColor
         textView.textColor = .labelColor
-        textView.insertionPointColor = .controlAccentColor
-        textView.textContainerInset = NSSize(width: 34, height: 24)
+        textView.insertionPointColor = accentColor
+        textView.textContainerInset = NSSize(width: 44, height: 28)
         textView.autoresizingMask = [.width]
         textView.minSize = NSSize(width: 0, height: 0)
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = !wordWrap
         textView.baseFont = font
+        textView.accentColor = accentColor
         textView.isRawMarkdownMode = isRawMarkdownMode
         textView.onDidMutateRichText = { [weak coord = context.coordinator] tv in
             coord?.syncMarkdownFromTextView(tv)
         }
 
-        applyDocumentContent(to: textView, markdown: markdownText, baseFont: font, rawMode: isRawMarkdownMode)
+        applyDocumentContent(to: textView, markdown: markdownText, baseFont: font, accent: accentColor, rawMode: isRawMarkdownMode)
 
         scrollView.documentView = textView
 
         let ruler = LineNumberRulerView(textView: textView)
+        ruler.accentColor = accentColor
         scrollView.verticalRulerView = ruler
         scrollView.hasVerticalRuler = showLineNumbers
         scrollView.rulersVisible = showLineNumbers
@@ -84,6 +87,7 @@ struct MacTextView: NSViewRepresentable {
 
         context.coordinator.lastTabID = tabID
         context.coordinator.lastFont = font
+        context.coordinator.lastAccent = accentColor
         context.coordinator.lastRawMode = isRawMarkdownMode
         context.coordinator.lastExternalRevision = externalRevision
         DispatchQueue.main.async {
@@ -96,14 +100,21 @@ struct MacTextView: NSViewRepresentable {
         context.coordinator.parent = self
         guard let tv = scrollView.documentView as? ProNotepadNSTextView else { return }
         tv.baseFont = font
+        tv.accentColor = accentColor
+        tv.insertionPointColor = accentColor
         tv.isRawMarkdownMode = isRawMarkdownMode
+
+        if let ruler = scrollView.verticalRulerView as? LineNumberRulerView {
+            ruler.accentColor = accentColor
+        }
 
         let switchedTab = context.coordinator.lastTabID != tabID
         let fontChanged = context.coordinator.lastFont != font
+        let accentChanged = context.coordinator.lastAccent != accentColor
         let modeChanged = context.coordinator.lastRawMode != isRawMarkdownMode
         let externalChanged = context.coordinator.lastExternalRevision != externalRevision
 
-        if switchedTab || fontChanged || modeChanged || externalChanged {
+        if switchedTab || fontChanged || accentChanged || modeChanged || externalChanged {
             let savedSel = tv.selectedRange()
             let mdSource: String
             if switchedTab || externalChanged || modeChanged {
@@ -115,7 +126,7 @@ struct MacTextView: NSViewRepresentable {
             }
 
             context.coordinator.isProgrammaticUpdate = true
-            applyDocumentContent(to: tv, markdown: mdSource, baseFont: font, rawMode: isRawMarkdownMode)
+            applyDocumentContent(to: tv, markdown: mdSource, baseFont: font, accent: accentColor, rawMode: isRawMarkdownMode)
             let maxLen = (tv.string as NSString).length
             tv.setSelectedRange(NSRange(location: min(savedSel.location, maxLen), length: 0))
             if switchedTab {
@@ -124,8 +135,21 @@ struct MacTextView: NSViewRepresentable {
             context.coordinator.isProgrammaticUpdate = false
             context.coordinator.lastTabID = tabID
             context.coordinator.lastFont = font
+            context.coordinator.lastAccent = accentColor
             context.coordinator.lastRawMode = isRawMarkdownMode
             context.coordinator.lastExternalRevision = externalRevision
+        }
+
+        // Optimal Editorial Reading Measure on wide monitors (Bear / iA Writer craft)
+        let contentW = scrollView.contentSize.width
+        let horizontalInset: CGFloat
+        if !isRawMarkdownMode && wordWrap && !showColumnRuler && contentW > 820 {
+            horizontalInset = max(44, min(140, (contentW - 740) * 0.5))
+        } else {
+            horizontalInset = showColumnRuler ? 24 : 36
+        }
+        if abs(tv.textContainerInset.width - horizontalInset) > 1 {
+            tv.textContainerInset = NSSize(width: horizontalInset, height: 28)
         }
 
         // Sync Word Wrap
@@ -135,7 +159,7 @@ struct MacTextView: NSViewRepresentable {
             if wordWrap {
                 container.widthTracksTextView = true
                 container.containerSize = NSSize(
-                    width: max(120, scrollView.contentSize.width - 68),
+                    width: max(120, contentW - horizontalInset * 2),
                     height: CGFloat.greatestFiniteMagnitude
                 )
             } else {
@@ -155,25 +179,26 @@ struct MacTextView: NSViewRepresentable {
             scrollView.rulersVisible = showLineNumbers
         }
         scrollView.verticalRulerView?.needsDisplay = true
+        tv.needsDisplay = true
 
         applyMatchHighlights(to: tv, matches: findMatches, activeIndex: activeMatchIndex)
         onTextViewReady(tv)
     }
 
-    private func applyDocumentContent(to tv: ProNotepadNSTextView, markdown: String, baseFont: NSFont, rawMode: Bool) {
+    private func applyDocumentContent(to tv: ProNotepadNSTextView, markdown: String, baseFont: NSFont, accent: NSColor, rawMode: Bool) {
         if rawMode {
             tv.isRichText = false
-            let monoFont = NSFont.monospacedSystemFont(ofSize: max(11, baseFont.pointSize - 0.5), weight: .regular)
+            let monoFont = NSFont.monospacedSystemFont(ofSize: max(11.5, baseFont.pointSize - 0.5), weight: .regular)
             let rawAttrs: [NSAttributedString.Key: Any] = [
                 .font: monoFont,
                 .foregroundColor: NSColor.labelColor,
-                .paragraphStyle: MacWysiwygCodec.baseParagraphStyle(),
+                .paragraphStyle: MacWysiwygCodec.baseParagraphStyle(spacingAfter: 2),
             ]
             tv.textStorage?.setAttributedString(NSAttributedString(string: markdown, attributes: rawAttrs))
             tv.typingAttributes = rawAttrs
         } else {
             tv.isRichText = true
-            let attr = MacWysiwygCodec.attributedString(fromMarkdown: markdown, baseFont: baseFont)
+            let attr = MacWysiwygCodec.attributedString(fromMarkdown: markdown, baseFont: baseFont, accent: accent)
             tv.textStorage?.setAttributedString(attr)
             tv.typingAttributes = MacWysiwygCodec.bodyAttributes(baseFont: baseFont)
         }
@@ -185,8 +210,8 @@ struct MacTextView: NSViewRepresentable {
         lm.removeTemporaryAttribute(.backgroundColor, forCharacterRange: fullRange)
         guard !matches.isEmpty else { return }
 
-        let normalBg = NSColor.systemYellow.withAlphaComponent(0.36)
-        let activeBg = NSColor.systemOrange.withAlphaComponent(0.68)
+        let normalBg = NSColor.systemYellow.withAlphaComponent(0.32)
+        let activeBg = accentColor.withAlphaComponent(0.45)
         for (i, r) in matches.enumerated() {
             if r.location >= 0 && r.location + r.length <= storage.length {
                 lm.addTemporaryAttribute(
@@ -202,6 +227,7 @@ struct MacTextView: NSViewRepresentable {
         var parent: MacTextView
         var lastTabID: UUID?
         var lastFont: NSFont = NSFont.systemFont(ofSize: 15)
+        var lastAccent: NSColor = .controlAccentColor
         var lastRawMode: Bool = false
         var lastExternalRevision: Int = 0
         var isProgrammaticUpdate = false
@@ -246,13 +272,15 @@ struct MacTextView: NSViewRepresentable {
     }
 }
 
-/// Live WYSIWYG `NSTextView` with clickable checkboxes (`☐` / `☑`), pointing-hand hover cursor,
-/// subtle active-line highlight, live Markdown shortcuts (`# `, `## `, `- `, `[] `), and rich formatting.
+/// Live WYSIWYG `NSTextView` with Retina CoreGraphics circular interactive checkboxes,
+/// pointing-hand hover feedback, soft active-line highlight, and live Markdown shortcuts.
 final class ProNotepadNSTextView: NSTextView {
     var baseFont: NSFont = NSFont.systemFont(ofSize: 15)
+    var accentColor: NSColor = .controlAccentColor
     var isRawMarkdownMode: Bool = false
     var onDidMutateRichText: ((ProNotepadNSTextView) -> Void)?
     private var hoverTrackingArea: NSTrackingArea?
+    private var hoveredCheckboxLocation: Int?
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -261,7 +289,7 @@ final class ProNotepadNSTextView: NSTextView {
         }
         let area = NSTrackingArea(
             rect: bounds,
-            options: [.mouseMoved, .cursorUpdate, .activeInKeyWindow, .inVisibleRect],
+            options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect],
             owner: self,
             userInfo: nil
         )
@@ -270,7 +298,7 @@ final class ProNotepadNSTextView: NSTextView {
     }
 
     private func checkboxLineRange(at point: NSPoint) -> NSRange? {
-        guard let lm = layoutManager, let tc = textContainer else { return nil }
+        guard !isRawMarkdownMode, let lm = layoutManager, let tc = textContainer else { return nil }
         let containerPoint = NSPoint(
             x: point.x - textContainerOrigin.x,
             y: point.y - textContainerOrigin.y
@@ -290,17 +318,31 @@ final class ProNotepadNSTextView: NSTextView {
             actualCharacterRange: nil
         )
         let boxRect = lm.boundingRect(forGlyphRange: checkboxGlyphRange, in: tc)
-            .insetBy(dx: -4, dy: -2)
+            .insetBy(dx: -5, dy: -3)
         return boxRect.contains(containerPoint) ? lineRange : nil
     }
 
     override func mouseMoved(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        if checkboxLineRange(at: point) != nil {
+        let hit = checkboxLineRange(at: point)
+        let newLoc = hit?.location
+        if newLoc != hoveredCheckboxLocation {
+            hoveredCheckboxLocation = newLoc
+            needsDisplay = true
+        }
+        if hit != nil {
             NSCursor.pointingHand.set()
             return
         }
         super.mouseMoved(with: event)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if hoveredCheckboxLocation != nil {
+            hoveredCheckboxLocation = nil
+            needsDisplay = true
+        }
+        super.mouseExited(with: event)
     }
 
     override func cursorUpdate(with event: NSEvent) {
@@ -333,11 +375,80 @@ final class ProNotepadNSTextView: NSTextView {
             width: bounds.width,
             height: lineRect.height
         )
-        NSColor.controlAccentColor.withAlphaComponent(0.035).setFill()
+        accentColor.withAlphaComponent(0.032).setFill()
         highlightRect.fill()
     }
 
-    /// Click directly on `☐` or `☑` anywhere in the editor to toggle checked/unchecked live!
+    /// Draws Apple Notes / Things 3-style Retina circular vector checkboxes over every visible `☐  ` / `☑  ` line!
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard !isRawMarkdownMode,
+              let lm = layoutManager,
+              let tc = textContainer,
+              let ctx = NSGraphicsContext.current?.cgContext
+        else { return }
+
+        let containerDirty = dirtyRect.offsetBy(dx: -textContainerOrigin.x, dy: -textContainerOrigin.y)
+        let glyphRange = lm.glyphRange(forBoundingRect: containerDirty, in: tc)
+        let charRange = lm.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
+        let ns = string as NSString
+        guard ns.length > 0 else { return }
+
+        ctx.saveGState()
+        var pos = charRange.location
+        while pos <= NSMaxRange(charRange) && pos < ns.length {
+            let lineRange = ns.lineRange(for: NSRange(location: pos, length: 0))
+            let lineStr = ns.substring(with: lineRange)
+            let isUnchecked = lineStr.hasPrefix("☐  ")
+            let isChecked = lineStr.hasPrefix("☑  ")
+            if isUnchecked || isChecked {
+                let gRange = lm.glyphRange(forCharacterRange: NSRange(location: lineRange.location, length: 1), actualCharacterRange: nil)
+                if gRange.location < lm.numberOfGlyphs {
+                    let bRect = lm.boundingRect(forGlyphRange: gRange, in: tc)
+                    let diameter = min(17.5, max(14.0, baseFont.pointSize * 1.04))
+                    let cx = bRect.minX + textContainerOrigin.x + diameter * 0.5 + 0.5
+                    let cy = bRect.midY + textContainerOrigin.y - 0.5
+                    let circleRect = CGRect(
+                        x: cx - diameter * 0.5,
+                        y: cy - diameter * 0.5,
+                        width: diameter,
+                        height: diameter
+                    )
+                    let isHovered = (hoveredCheckboxLocation == lineRange.location)
+
+                    if isChecked {
+                        ctx.setFillColor(accentColor.cgColor)
+                        ctx.fillEllipse(in: circleRect)
+
+                        // Crisp white vector checkmark
+                        ctx.setStrokeColor(NSColor.white.cgColor)
+                        ctx.setLineWidth(1.85)
+                        ctx.setLineCap(.round)
+                        ctx.setLineJoin(.round)
+                        ctx.beginPath()
+                        ctx.move(to: CGPoint(x: circleRect.minX + diameter * 0.27, y: circleRect.midY + diameter * 0.02))
+                        ctx.addLine(to: CGPoint(x: circleRect.minX + diameter * 0.44, y: circleRect.midY + diameter * 0.20))
+                        ctx.addLine(to: CGPoint(x: circleRect.minX + diameter * 0.74, y: circleRect.midY - diameter * 0.18))
+                        ctx.strokePath()
+                    } else {
+                        if isHovered {
+                            ctx.setFillColor(accentColor.withAlphaComponent(0.12).cgColor)
+                            ctx.fillEllipse(in: circleRect)
+                        }
+                        let stroke = isHovered ? accentColor : NSColor.tertiaryLabelColor.withAlphaComponent(0.85)
+                        ctx.setStrokeColor(stroke.cgColor)
+                        ctx.setLineWidth(1.55)
+                        ctx.strokeEllipse(in: circleRect.insetBy(dx: 0.75, dy: 0.75))
+                    }
+                }
+            }
+            let nextPos = NSMaxRange(lineRange)
+            if nextPos <= pos { break }
+            pos = nextPos
+        }
+        ctx.restoreGState()
+    }
+
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         if let lineRange = checkboxLineRange(at: point) {
@@ -358,23 +469,24 @@ final class ProNotepadNSTextView: NSTextView {
 
         storage.beginEditing()
         if lineStr.hasPrefix("☐  ") {
-            storage.replaceCharacters(in: iconRange, with: "☑  ")
+            storage.replaceCharacters(in: iconRange, with: NSAttributedString(string: "☑  ", attributes: MacWysiwygCodec.checkboxPrefixAttributes(baseFont: baseFont)))
             storage.addAttributes([
                 .foregroundColor: NSColor.secondaryLabelColor,
                 .strikethroughStyle: NSUnderlineStyle.single.rawValue,
+                .strikethroughColor: NSColor.tertiaryLabelColor,
             ], range: bodyRange)
         } else if lineStr.hasPrefix("☑  ") {
-            storage.replaceCharacters(in: iconRange, with: "☐  ")
+            storage.replaceCharacters(in: iconRange, with: NSAttributedString(string: "☐  ", attributes: MacWysiwygCodec.checkboxPrefixAttributes(baseFont: baseFont)))
             storage.addAttributes([
                 .foregroundColor: NSColor.labelColor,
                 .strikethroughStyle: 0,
             ], range: bodyRange)
         }
         storage.endEditing()
+        needsDisplay = true
         onDidMutateRichText?(self)
     }
 
-    /// Auto-converts `# `, `## `, `### `, `- `, and `[] ` live as you type at line start!
     func handleLiveMarkdownShortcutsIfNeeded() {
         guard !hasMarkedText(), let storage = textStorage else { return }
         let sel = selectedRange()
@@ -397,18 +509,10 @@ final class ProNotepadNSTextView: NSTextView {
             storage.replaceCharacters(in: triggerRange, with: "")
             applyHeading(level: 3)
         case "- ", "* ":
-            storage.replaceCharacters(in: triggerRange, with: NSAttributedString(string: "•  ", attributes: [
-                .font: MacWysiwygCodec.font(base: baseFont, bold: true),
-                .foregroundColor: NSColor.controlAccentColor,
-                .paragraphStyle: MacWysiwygCodec.baseParagraphStyle(),
-            ]))
+            storage.replaceCharacters(in: triggerRange, with: NSAttributedString(string: "•  ", attributes: MacWysiwygCodec.bulletPrefixAttributes(baseFont: baseFont, accent: accentColor)))
             typingAttributes = MacWysiwygCodec.bodyAttributes(baseFont: baseFont)
         case "[] ":
-            storage.replaceCharacters(in: triggerRange, with: NSAttributedString(string: "☐  ", attributes: [
-                .font: MacWysiwygCodec.font(base: baseFont, bold: true, scale: 1.05),
-                .foregroundColor: NSColor.controlAccentColor,
-                .paragraphStyle: MacWysiwygCodec.baseParagraphStyle(),
-            ]))
+            storage.replaceCharacters(in: triggerRange, with: NSAttributedString(string: "☐  ", attributes: MacWysiwygCodec.checkboxPrefixAttributes(baseFont: baseFont)))
             typingAttributes = MacWysiwygCodec.bodyAttributes(baseFont: baseFont)
         default:
             break
@@ -422,7 +526,6 @@ final class ProNotepadNSTextView: NSTextView {
         let line = ns.substring(with: lineRange)
         let cleanLine = line.trimmingCharacters(in: .newlines)
 
-        // Pressing Enter on an empty bullet/checkbox exits the list cleanly
         if cleanLine == "☐  " || cleanLine == "☑  " || cleanLine == "•  " {
             let delLen = line.hasSuffix("\n") ? lineRange.length - 1 : lineRange.length
             textStorage?.replaceCharacters(in: NSRange(location: lineRange.location, length: delLen), with: "")
@@ -431,7 +534,6 @@ final class ProNotepadNSTextView: NSTextView {
             return true
         }
 
-        // Pressing Enter inside a Heading resets the next line to clean Body text!
         let curAttrs = typingAttributes
         let isHeading = (curAttrs[MacWysiwygCodec.headingLevelKey] as? Int) != nil
         if isHeading {
@@ -442,14 +544,9 @@ final class ProNotepadNSTextView: NSTextView {
             return true
         }
 
-        // Continue checklist or bullet automatically!
         if cleanLine.hasPrefix("☐  ") || cleanLine.hasPrefix("☑  ") {
             let out = NSMutableAttributedString(string: "\n", attributes: MacWysiwygCodec.bodyAttributes(baseFont: baseFont))
-            out.append(NSAttributedString(string: "☐  ", attributes: [
-                .font: MacWysiwygCodec.font(base: baseFont, bold: true, scale: 1.05),
-                .foregroundColor: NSColor.controlAccentColor,
-                .paragraphStyle: MacWysiwygCodec.baseParagraphStyle(),
-            ]))
+            out.append(NSAttributedString(string: "☐  ", attributes: MacWysiwygCodec.checkboxPrefixAttributes(baseFont: baseFont)))
             insertText(out, replacementRange: sel)
             typingAttributes = MacWysiwygCodec.bodyAttributes(baseFont: baseFont)
             onDidMutateRichText?(self)
@@ -458,11 +555,7 @@ final class ProNotepadNSTextView: NSTextView {
 
         if cleanLine.hasPrefix("•  ") {
             let out = NSMutableAttributedString(string: "\n", attributes: MacWysiwygCodec.bodyAttributes(baseFont: baseFont))
-            out.append(NSAttributedString(string: "•  ", attributes: [
-                .font: MacWysiwygCodec.font(base: baseFont, bold: true),
-                .foregroundColor: NSColor.controlAccentColor,
-                .paragraphStyle: MacWysiwygCodec.baseParagraphStyle(),
-            ]))
+            out.append(NSAttributedString(string: "•  ", attributes: MacWysiwygCodec.bulletPrefixAttributes(baseFont: baseFont, accent: accentColor)))
             insertText(out, replacementRange: sel)
             typingAttributes = MacWysiwygCodec.bodyAttributes(baseFont: baseFont)
             onDidMutateRichText?(self)
@@ -540,9 +633,9 @@ final class ProNotepadNSTextView: NSTextView {
                 attrs.removeValue(forKey: .backgroundColor)
                 attrs.removeValue(forKey: MacWysiwygCodec.inlineCodeKey)
             } else {
-                attrs[.font] = MacWysiwygCodec.font(base: baseFont, scale: 0.93, monospace: true)
-                attrs[.foregroundColor] = NSColor.controlAccentColor
-                attrs[.backgroundColor] = NSColor.controlAccentColor.withAlphaComponent(0.09)
+                attrs[.font] = MacWysiwygCodec.font(base: baseFont, scale: 0.91, monospace: true)
+                attrs[.foregroundColor] = accentColor
+                attrs[.backgroundColor] = accentColor.withAlphaComponent(0.085)
                 attrs[MacWysiwygCodec.inlineCodeKey] = true
             }
             typingAttributes = attrs
@@ -558,9 +651,9 @@ final class ProNotepadNSTextView: NSTextView {
             storage.removeAttribute(MacWysiwygCodec.inlineCodeKey, range: sel)
         } else {
             storage.addAttributes([
-                .font: MacWysiwygCodec.font(base: baseFont, scale: 0.93, monospace: true),
-                .foregroundColor: NSColor.controlAccentColor,
-                .backgroundColor: NSColor.controlAccentColor.withAlphaComponent(0.09),
+                .font: MacWysiwygCodec.font(base: baseFont, scale: 0.91, monospace: true),
+                .foregroundColor: accentColor,
+                .backgroundColor: accentColor.withAlphaComponent(0.085),
                 MacWysiwygCodec.inlineCodeKey: true,
             ], range: sel)
         }
@@ -575,7 +668,7 @@ final class ProNotepadNSTextView: NSTextView {
         let lineRange = ns.lineRange(for: NSRange(location: min(sel.location, ns.length), length: sel.length))
         let attrs = level == 0
             ? MacWysiwygCodec.bodyAttributes(baseFont: baseFont)
-            : MacWysiwygCodec.headingAttributes(level: level, baseFont: baseFont)
+            : MacWysiwygCodec.headingAttributes(level: level, baseFont: baseFont, accent: accentColor)
 
         storage.beginEditing()
         if lineRange.length > 0 {
@@ -599,15 +692,12 @@ final class ProNotepadNSTextView: NSTextView {
         }
 
         storage.beginEditing()
-        let prefix = NSAttributedString(string: "☐  ", attributes: [
-            .font: MacWysiwygCodec.font(base: baseFont, bold: true, scale: 1.05),
-            .foregroundColor: NSColor.controlAccentColor,
-            .paragraphStyle: MacWysiwygCodec.baseParagraphStyle(),
-        ])
+        let prefix = NSAttributedString(string: "☐  ", attributes: MacWysiwygCodec.checkboxPrefixAttributes(baseFont: baseFont))
         storage.insert(prefix, at: lineRange.location)
         storage.endEditing()
         setSelectedRange(NSRange(location: sel.location + 3, length: sel.length))
         typingAttributes = MacWysiwygCodec.bodyAttributes(baseFont: baseFont)
+        needsDisplay = true
         onDidMutateRichText?(self)
     }
 
@@ -624,11 +714,7 @@ final class ProNotepadNSTextView: NSTextView {
             storage.endEditing()
             setSelectedRange(NSRange(location: max(lineRange.location, sel.location - 3), length: sel.length))
         } else {
-            let prefix = NSAttributedString(string: "•  ", attributes: [
-                .font: MacWysiwygCodec.font(base: baseFont, bold: true),
-                .foregroundColor: NSColor.controlAccentColor,
-                .paragraphStyle: MacWysiwygCodec.baseParagraphStyle(),
-            ])
+            let prefix = NSAttributedString(string: "•  ", attributes: MacWysiwygCodec.bulletPrefixAttributes(baseFont: baseFont, accent: accentColor))
             storage.insert(prefix, at: lineRange.location)
             storage.endEditing()
             setSelectedRange(NSRange(location: sel.location + 3, length: sel.length))
@@ -643,9 +729,9 @@ final class ProNotepadNSTextView: NSTextView {
         let sel = selectedRange()
         let lineRange = ns.lineRange(for: NSRange(location: min(sel.location, ns.length), length: sel.length))
         let p = NSMutableParagraphStyle()
-        p.lineHeightMultiple = 1.46
-        p.firstLineHeadIndent = 14
-        p.headIndent = 14
+        p.lineHeightMultiple = 1.50
+        p.firstLineHeadIndent = 16
+        p.headIndent = 16
         let quoteAttrs: [NSAttributedString.Key: Any] = [
             .font: MacWysiwygCodec.font(base: baseFont, italic: true),
             .foregroundColor: NSColor.secondaryLabelColor,
@@ -662,7 +748,7 @@ final class ProNotepadNSTextView: NSTextView {
 
     func insertRichLink(label: String, urlString: String) {
         var attrs = MacWysiwygCodec.bodyAttributes(baseFont: baseFont)
-        attrs[.foregroundColor] = NSColor.linkColor
+        attrs[.foregroundColor] = accentColor
         attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
         if let url = URL(string: urlString) {
             attrs[.link] = url
@@ -674,7 +760,7 @@ final class ProNotepadNSTextView: NSTextView {
     }
 
     func insertMarkdownSnippetAsRichText(_ markdown: String) {
-        let rich = MacWysiwygCodec.attributedString(fromMarkdown: markdown, baseFont: baseFont)
+        let rich = MacWysiwygCodec.attributedString(fromMarkdown: markdown, baseFont: baseFont, accent: accentColor)
         insertText(rich, replacementRange: selectedRange())
         typingAttributes = MacWysiwygCodec.bodyAttributes(baseFont: baseFont)
         onDidMutateRichText?(self)
@@ -712,16 +798,17 @@ final class ProNotepadNSTextView: NSTextView {
     }
 }
 
-/// Sleek Notepad++-grade macOS Line Numbers gutter (`View → Line Numbers`, ON by default).
-/// Highlights the active cursor line number in accent color and auto-tracks smooth 120Hz scroll.
+/// Whisper-subtle CotEditor / Nova-grade Line Numbers gutter:
+/// blends seamlessly into the canvas with no heavy gray box, highlights the active line with an accent bar.
 final class LineNumberRulerView: NSRulerView {
     weak var textView: NSTextView?
+    var accentColor: NSColor = .controlAccentColor
 
     init(textView: NSTextView) {
         self.textView = textView
         super.init(scrollView: textView.enclosingScrollView, orientation: .verticalRuler)
         clientView = textView
-        ruleThickness = 48
+        ruleThickness = 44
     }
 
     required init(coder: NSCoder) {
@@ -734,10 +821,11 @@ final class LineNumberRulerView: NSRulerView {
               let tc = tv.textContainer
         else { return }
 
-        NSColor.controlBackgroundColor.withAlphaComponent(0.55).setFill()
+        // Seamless canvas background + ultra-faint hairline divider
+        NSColor.textBackgroundColor.setFill()
         rect.fill()
 
-        NSColor.separatorColor.withAlphaComponent(0.55).setFill()
+        NSColor.separatorColor.withAlphaComponent(0.16).setFill()
         NSRect(x: bounds.maxX - 0.5, y: rect.minY, width: 0.5, height: rect.height).fill()
 
         let visibleRect = tv.visibleRect
@@ -745,7 +833,6 @@ final class LineNumberRulerView: NSRulerView {
         let ns = tv.string as NSString
         let charRange = lm.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
 
-        // Determine active line number for accent highlight
         let caretLoc = min(tv.selectedRange().location, ns.length)
         var activeLine = 1
         var c = 0
@@ -761,24 +848,22 @@ final class LineNumberRulerView: NSRulerView {
             idx += 1
         }
 
-        let normalFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
-        let activeFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
+        let normalFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        let activeFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
         let normalAttrs: [NSAttributedString.Key: Any] = [
             .font: normalFont,
-            .foregroundColor: NSColor.tertiaryLabelColor,
+            .foregroundColor: NSColor.quaternaryLabelColor.blended(withFraction: 0.35, of: .secondaryLabelColor) ?? NSColor.tertiaryLabelColor,
         ]
         let activeAttrs: [NSAttributedString.Key: Any] = [
             .font: activeFont,
-            .foregroundColor: NSColor.controlAccentColor,
+            .foregroundColor: accentColor,
         ]
 
-        // Handle completely empty document so line "1" still renders cleanly
         if ns.length == 0 {
             let extra = lm.extraLineFragmentRect
-            let h = extra.height > 0 ? extra.height : 20
+            let h = extra.height > 0 ? extra.height : 22
             let y = tv.textContainerOrigin.y - visibleRect.minY
-            NSColor.controlAccentColor.withAlphaComponent(0.08).setFill()
-            NSRect(x: 0, y: y, width: ruleThickness - 0.5, height: h).fill()
+            drawActivePill(y: y, height: h)
             let label = "1" as NSString
             let size = label.size(withAttributes: activeAttrs)
             label.draw(at: NSPoint(x: ruleThickness - size.width - 10, y: y + (h - size.height) * 0.5), withAttributes: activeAttrs)
@@ -794,8 +879,7 @@ final class LineNumberRulerView: NSRulerView {
                 let y = lineRect.minY + tv.textContainerOrigin.y - visibleRect.minY
                 let isCurrent = (lineNumber == activeLine)
                 if isCurrent {
-                    NSColor.controlAccentColor.withAlphaComponent(0.08).setFill()
-                    NSRect(x: 0, y: y, width: ruleThickness - 0.5, height: lineRect.height).fill()
+                    drawActivePill(y: y, height: lineRect.height)
                 }
                 let attrs = isCurrent ? activeAttrs : normalAttrs
                 let label = "\(lineNumber)" as NSString
@@ -811,15 +895,13 @@ final class LineNumberRulerView: NSRulerView {
             pos = nextPos
         }
 
-        // Trailing empty line after a final '\n'
         if ns.length > 0 && ns.character(at: ns.length - 1) == 10 {
             let extra = lm.extraLineFragmentRect
             if extra.height > 0 {
                 let y = extra.minY + tv.textContainerOrigin.y - visibleRect.minY
                 let isCurrent = (lineNumber == activeLine)
                 if isCurrent {
-                    NSColor.controlAccentColor.withAlphaComponent(0.08).setFill()
-                    NSRect(x: 0, y: y, width: ruleThickness - 0.5, height: extra.height).fill()
+                    drawActivePill(y: y, height: extra.height)
                 }
                 let attrs = isCurrent ? activeAttrs : normalAttrs
                 let label = "\(lineNumber)" as NSString
@@ -830,5 +912,13 @@ final class LineNumberRulerView: NSRulerView {
                 )
             }
         }
+    }
+
+    private func drawActivePill(y: CGFloat, height: CGFloat) {
+        let barH = max(10, height - 6)
+        let barRect = NSRect(x: 3, y: y + (height - barH) * 0.5, width: 2.5, height: barH)
+        let path = NSBezierPath(roundedRect: barRect, xRadius: 1.25, yRadius: 1.25)
+        accentColor.withAlphaComponent(0.85).setFill()
+        path.fill()
     }
 }

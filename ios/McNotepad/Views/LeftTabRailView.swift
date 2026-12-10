@@ -1,49 +1,104 @@
 import SwiftUI
 import UIKit
 
+/// Native iOS 26/27 Liquid Glass helpers with clean fallbacks for older iOS releases.
+extension View {
+    @ViewBuilder
+    func iosGlassCapsule(interactive: Bool = false) -> some View {
+        if #available(iOS 26.0, *) {
+            if interactive {
+                self.glassEffect(.regular.interactive(), in: .capsule)
+            } else {
+                self.glassEffect(.regular, in: .capsule)
+            }
+        } else {
+            self
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().stroke(Color.primary.opacity(0.08), lineWidth: 0.7))
+                .shadow(color: .black.opacity(0.09), radius: 10, y: 3)
+        }
+    }
+
+    @ViewBuilder
+    func iosGlassPanel(cornerRadius: CGFloat = 26) -> some View {
+        if #available(iOS 26.0, *) {
+            self.glassEffect(.regular, in: .rect(cornerRadius: cornerRadius))
+        } else {
+            self
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .stroke(Color.primary.opacity(0.09), lineWidth: 0.8)
+                )
+                .shadow(color: .black.opacity(0.16), radius: 22, x: 4, y: 6)
+        }
+    }
+}
+
+/// Floating Liquid Glass Left Tab Rail (Apple Notes / Things 3 / iOS 26 craft):
+/// Glides effortlessly over the left edge with 44pt+ touch targets, spacious note previews,
+/// and ergonomic bottom thumb-zone actions — never crushing the editor text!
 struct LeftTabRailView: View {
     @ObservedObject var store: NoteStore
+    let onDismissRail: () -> Void
     let onOpenSettings: () -> Void
     let onOpenSearchAll: () -> Void
     let onRenameRequest: (NoteTab) -> Void
     let onExportRequest: (NoteTab) -> Void
 
+    private var accent: Color { store.settings.accentPalette.swiftUIColor }
+
     var body: some View {
         VStack(spacing: 0) {
-            // Sleek compact header: section label + 1-tap Search All Notes button
-            HStack(spacing: 4) {
-                Text(store.showingTrash ? "TRASH" : "NOTES")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .tracking(0.8)
-                Spacer(minLength: 2)
+            // Editorial Rail Header
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(store.showingTrash ? "Recently Deleted" : "Notes")
+                        .font(.system(size: 20, weight: .bold, design: .rounded))
+                        .foregroundStyle(.primary)
+                    Text(store.showingTrash ? "\(store.trashedTabs.count) item(s)" : "\(store.activeTabs.count) note(s)")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer(minLength: 4)
+
                 Button(action: onOpenSearchAll) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .frame(width: 40, height: 40)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+
+                Button(action: onDismissRail) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.secondary)
-                        .frame(width: 24, height: 24)
-                        .background(Color(.tertiarySystemFill), in: Circle())
+                        .frame(width: 36, height: 36)
+                        .background(Color.primary.opacity(0.06), in: Circle())
                 }
                 .buttonStyle(.plain)
             }
-            .padding(.horizontal, 10)
-            .padding(.top, 10)
-            .padding(.bottom, 8)
+            .padding(.horizontal, 16)
+            .padding(.top, 16)
+            .padding(.bottom, 10)
 
-            // Tab List
+            // Spacious Tab List
             ScrollView(.vertical, showsIndicators: false) {
-                LazyVStack(spacing: 5) {
+                LazyVStack(spacing: 6) {
                     if store.showingTrash {
                         if store.trashedTabs.isEmpty {
-                            VStack(spacing: 6) {
+                            VStack(spacing: 8) {
                                 Image(systemName: "trash")
-                                    .font(.system(size: 18))
+                                    .font(.system(size: 24))
                                     .foregroundStyle(.tertiary)
-                                Text("Empty")
-                                    .font(.system(size: 11))
+                                Text("Trash is empty")
+                                    .font(.system(size: 13))
                                     .foregroundStyle(.secondary)
                             }
-                            .padding(.top, 28)
+                            .padding(.top, 48)
                         } else {
                             ForEach(store.trashedTabs) { tab in
                                 trashedTabRow(tab)
@@ -55,77 +110,76 @@ struct LeftTabRailView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 7)
+                .padding(.horizontal, 10)
                 .padding(.vertical, 4)
             }
 
-            Divider()
-
-            // Ergonomic Bottom-Left Thumb Zone
-            VStack(spacing: 7) {
+            // Ergonomic Thumb-Zone Footer (44pt Apple HIG targets, no loud harsh boxes)
+            HStack(spacing: 10) {
                 Button {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
                         _ = store.createNewTab()
+                        onDismissRail()
                     }
                 } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "plus")
-                            .font(.system(size: 13, weight: .bold))
-                        Text("New")
-                            .font(.system(size: 12.5, weight: .semibold))
+                    HStack(spacing: 6) {
+                        Image(systemName: "square.and.pencil")
+                            .font(.system(size: 15, weight: .semibold))
+                        Text("New Note")
+                            .font(.system(size: 14.5, weight: .semibold))
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 9)
-                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 10))
                     .foregroundStyle(.white)
-                    .shadow(color: Color.accentColor.opacity(0.28), radius: 5, y: 2)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(accent, in: Capsule())
                 }
                 .buttonStyle(.plain)
 
-                HStack(spacing: 6) {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.16)) {
-                            store.showingTrash.toggle()
-                        }
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: store.showingTrash ? "doc.text" : "trash")
-                                .font(.system(size: 12.5))
-                            if !store.showingTrash && !store.trashedTabs.isEmpty {
-                                Text("\(store.trashedTabs.count)")
-                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 30)
-                        .background(
-                            store.showingTrash
-                                ? Color.accentColor.opacity(0.18)
-                                : Color(.tertiarySystemFill),
-                            in: RoundedRectangle(cornerRadius: 8)
-                        )
-                        .foregroundStyle(store.showingTrash ? Color.accentColor : Color.secondary)
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    withAnimation(.snappy(duration: 0.18)) {
+                        store.showingTrash.toggle()
                     }
-                    .buttonStyle(.plain)
-
-                    Button(action: onOpenSettings) {
-                        Image(systemName: "gearshape")
-                            .font(.system(size: 13.5))
-                            .frame(width: 38, height: 30)
-                            .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 8))
-                            .foregroundStyle(.secondary)
+                } label: {
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: store.showingTrash ? "doc.text" : "trash")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(store.showingTrash ? accent : .secondary)
+                            .frame(width: 44, height: 44)
+                            .background(
+                                store.showingTrash ? accent.opacity(0.14) : Color.primary.opacity(0.06),
+                                in: Circle()
+                            )
+                        if !store.showingTrash && !store.trashedTabs.isEmpty {
+                            Text("\(store.trashedTabs.count)")
+                                .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(accent, in: Capsule())
+                                .offset(x: 2, y: -2)
+                        }
                     }
-                    .buttonStyle(.plain)
                 }
+                .buttonStyle(.plain)
+
+                Button(action: onOpenSettings) {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 44, height: 44)
+                        .background(Color.primary.opacity(0.06), in: Circle())
+                }
+                .buttonStyle(.plain)
             }
-            .padding(8)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 12)
         }
-        .frame(width: store.railMode.width)
-        .background(Color(.secondarySystemBackground))
-        .overlay(alignment: .trailing) {
-            Divider()
-        }
+        .frame(width: 274)
+        .iosGlassPanel(cornerRadius: 28)
+        .padding(.leading, 8)
+        .padding(.vertical, 8)
     }
 
     @ViewBuilder
@@ -136,82 +190,61 @@ struct LeftTabRailView: View {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             store.selectTab(tab.id)
+            onDismissRail()
         } label: {
-            HStack(spacing: 0) {
+            HStack(spacing: 10) {
                 RoundedRectangle(cornerRadius: 2)
-                    .fill(isActive ? Color.accentColor : Color.clear)
-                    .frame(width: 3, height: 24)
-                    .padding(.trailing, 6)
+                    .fill(isActive ? accent : Color.clear)
+                    .frame(width: 3, height: 34)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 3) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 5) {
                         if tab.isPinned {
                             Image(systemName: "pin.fill")
-                                .font(.system(size: 8.5))
-                                .foregroundStyle(Color.accentColor)
-                        }
-                        if tab.syncFileName != nil {
-                            Image(systemName: "icloud.fill")
-                                .font(.system(size: 8.5))
-                                .foregroundStyle(Color.accentColor.opacity(0.75))
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(accent)
                         }
                         Text(tab.displayTitle)
-                            .font(.system(size: 12, weight: isActive ? .semibold : .regular))
-                            .foregroundStyle(isActive ? .primary : .secondary)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                        Spacer(minLength: 0)
+                            .font(.system(size: 14.5, weight: isActive ? .semibold : .medium))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        if tab.syncFileName != nil {
+                            Image(systemName: "icloud")
+                                .font(.system(size: 10))
+                                .foregroundStyle(accent.opacity(0.8))
+                        }
                     }
 
-                    Text(shortDate(tab.updatedAt))
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(.tertiary)
+                    HStack(spacing: 6) {
+                        Text(shortDate(tab.updatedAt))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.tertiary)
+                        Text(tab.previewSnippet.isEmpty ? "No additional text" : tab.previewSnippet)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
             }
-            .padding(.vertical, 8)
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(isActive ? Color(.systemBackground) : Color.clear)
-                    .shadow(
-                        color: isActive ? Color.black.opacity(0.07) : Color.clear,
-                        radius: 3, x: 0, y: 1
-                    )
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(isActive ? accent.opacity(0.11) : Color.clear)
             )
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
         .contextMenu {
-            Button {
-                onRenameRequest(tab)
-            } label: {
-                Label("Rename Tab", systemImage: "pencil")
-            }
-
-            Button {
-                store.togglePin(tab.id)
-            } label: {
-                Label(tab.isPinned ? "Unpin" : "Pin to Top", systemImage: tab.isPinned ? "pin.slash" : "pin")
-            }
-
-            Button {
-                store.duplicateTab(tab.id)
-            } label: {
-                Label("Duplicate", systemImage: "plus.square.on.square")
-            }
-
-            Button {
-                onExportRequest(tab)
-            } label: {
-                Label("Export / Share .txt", systemImage: "square.and.arrow.up")
-            }
-
+            Button { onRenameRequest(tab) } label: { Label("Rename", systemImage: "pencil") }
+            Button { store.togglePin(tab.id) } label: { Label(tab.isPinned ? "Unpin" : "Pin to Top", systemImage: tab.isPinned ? "pin.slash" : "pin") }
+            Button { store.duplicateTab(tab.id) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
+            Button { onExportRequest(tab) } label: { Label("Share / Export", systemImage: "square.and.arrow.up") }
             Divider()
-
             Button(role: .destructive) {
-                withAnimation {
-                    store.moveTabToTrash(tab.id)
-                }
+                withAnimation { store.moveTabToTrash(tab.id) }
             } label: {
                 Label("Move to Trash", systemImage: "trash")
             }
@@ -220,46 +253,38 @@ struct LeftTabRailView: View {
 
     @ViewBuilder
     private func trashedTabRow(_ tab: NoteTab) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 8) {
             Text(tab.displayTitle)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(.secondary)
-                .lineLimit(2)
+                .lineLimit(1)
 
-            HStack(spacing: 6) {
+            HStack(spacing: 12) {
                 Button("Restore") {
-                    withAnimation {
-                        store.restoreFromTrash(tab.id)
-                    }
+                    withAnimation { store.restoreFromTrash(tab.id) }
                 }
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(Color.accentColor)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(accent)
 
                 Spacer()
 
-                Button {
-                    withAnimation {
-                        store.deletePermanently(tab.id)
-                    }
+                Button(role: .destructive) {
+                    withAnimation { store.deletePermanently(tab.id) }
                 } label: {
-                    Image(systemName: "trash.slash")
-                        .font(.system(size: 11))
+                    Text("Delete")
+                        .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(.red)
                 }
             }
         }
-        .padding(7)
-        .background(Color(.tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 9))
+        .padding(12)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     private func shortDate(_ date: Date) -> String {
         let cal = Calendar.current
         let fmt = DateFormatter()
-        if cal.isDateInToday(date) {
-            fmt.dateFormat = "h:mm a"
-        } else {
-            fmt.dateFormat = "MMM d"
-        }
+        fmt.dateFormat = cal.isDateInToday(date) ? "h:mm a" : "MMM d"
         return fmt.string(from: date)
     }
 }

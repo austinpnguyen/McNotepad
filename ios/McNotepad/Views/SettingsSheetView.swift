@@ -22,7 +22,31 @@ struct SettingsSheetView: View {
                         }
                     }
 
-                    Picker("Left tab bar default", selection: $store.settings.defaultRailMode) {
+                    HStack {
+                        Text("Accent color")
+                        Spacer()
+                        HStack(spacing: 12) {
+                            ForEach(iOSAccentPalette.allCases) { pal in
+                                Button {
+                                    store.settings.accentPalette = pal
+                                } label: {
+                                    ZStack {
+                                        Circle()
+                                            .fill(pal.swiftUIColor)
+                                            .frame(width: 24, height: 24)
+                                        if store.settings.accentPalette == pal {
+                                            Circle()
+                                                .strokeBorder(.white, lineWidth: 2.2)
+                                                .frame(width: 16, height: 16)
+                                        }
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+
+                    Picker("Left tab bar on launch", selection: $store.settings.defaultRailMode) {
                         ForEach(LeftRailMode.allCases) { mode in
                             Text(mode.rawValue).tag(mode)
                         }

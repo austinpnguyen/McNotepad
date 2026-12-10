@@ -157,12 +157,9 @@ struct FindReplaceBar: View {
                 }
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(.ultraThinMaterial)
-        .overlay(alignment: .bottom) {
-            Divider()
-        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .iosGlassPanel(cornerRadius: 18)
     }
 
     private var matchBadge: String {

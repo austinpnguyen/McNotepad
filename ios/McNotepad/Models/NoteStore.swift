@@ -6,7 +6,7 @@ final class NoteStore: ObservableObject {
     @Published var tabs: [NoteTab] = []
     @Published var activeTabID: UUID?
     @Published var settings: AppSettings = AppSettings()
-    @Published var railMode: LeftRailMode = .rail
+    @Published var railMode: LeftRailMode = .hidden
     @Published var searchFilter: String = ""
     @Published var showingTrash: Bool = false
     let cloudSync = CloudSyncManager()
